@@ -1,6 +1,6 @@
 """Command-line tool: write a total enclosed-mass profile (``encmass_total.ic``).
 
-The output is the input of ``phaseflow-multimass-ic --mass-profile``. Two models:
+The output is the input of ``phaseflow-multimass-ic --density``. Two models:
 
 ``plummer-cusp``
     A Plummer star cluster with a ``r^-gamma`` cusp around a central
@@ -9,7 +9,10 @@ The output is the input of ``phaseflow-multimass-ic --mass-profile``. Two models
     the log10 core density (``--log-rho-core``).
 
 ``milky-way``
-    Sersic bulge plus Sersic nuclear star cluster (needs ``agama``).
+    Sersic bulge plus Sersic nuclear star cluster (needs ``agama``), the model
+    of Bortolas (2022). By default the radial grid is the one used in that
+    paper (and by ``phaseflow-multimass-ic --milky-way``): 400 points from
+    ``4 G M_bh / c^2`` (``M_bh = 4e6`` Msun) to 10 kpc.
 
 Examples::
 
@@ -24,15 +27,20 @@ import numpy as np
 
 from .profiles import (agama_density_function, enclosed_mass, milky_way_density,
                        plummer_cusp_density, save_mass_profile)
+from .units import gravitational_radius_pc
 
 
 def build_parser():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                 formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("-o", "--output", default="encmass_total.ic", help="output file")
-    p.add_argument("--rmin", type=float, default=1e-8, help="innermost radius [pc]")
-    p.add_argument("--rmax", type=float, default=1e2, help="outermost radius [pc]")
-    p.add_argument("--npoints", type=int, default=500, help="number of radial points")
+    p.add_argument("--rmin", type=float, default=None,
+                   help="innermost radius [pc] (default: 1e-8 for plummer-cusp; "
+                        "NRG G MBH / c^2 for milky-way)")
+    p.add_argument("--rmax", type=float, default=None,
+                   help="outermost radius [pc] (default: 100 for plummer-cusp, 1e4 for milky-way)")
+    p.add_argument("--npoints", type=int, default=None,
+                   help="number of radial points (default: 500 for plummer-cusp, 400 for milky-way)")
     sub = p.add_subparsers(dest="model", required=True)
 
     pc = sub.add_parser("plummer-cusp", help="Plummer cluster with a central cusp",
@@ -48,12 +56,24 @@ def build_parser():
     mw.add_argument("--nsc-sersic", type=float, default=None, help="NSC Sersic index (default 2)")
     mw.add_argument("--no-bulge", action="store_true", help="omit the bulge")
     mw.add_argument("--no-nsc", action="store_true", help="omit the NSC")
+    mw.add_argument("--mbh", type=float, default=4e6,
+                    help="BH mass [Msun]; only sets the default --rmin")
+    mw.add_argument("--nrg", type=float, default=4.0,
+                    help="direct-capture radius in G MBH / c^2; only sets the default --rmin")
     return p
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    r = np.logspace(np.log10(args.rmin), np.log10(args.rmax), args.npoints)
+    if args.model == "milky-way":
+        # the radial grid of `phaseflow-multimass-ic --milky-way` (Bortolas 2022): from the
+        # smallest capture radius (the direct-capture radius) to 10 kpc, with gridSizeDF = 400
+        defaults = (args.nrg * gravitational_radius_pc(args.mbh), 1e4, 400)
+    else:
+        defaults = (1e-8, 1e2, 500)
+    rmin, rmax, npoints = (d if v is None else v for v, d in
+                           zip((args.rmin, args.rmax, args.npoints), defaults))
+    r = np.logspace(np.log10(rmin), np.log10(rmax), npoints)
 
     if args.model == "plummer-cusp":
         rho_c = None if args.log_rho_core is None else 10.0 ** args.log_rho_core
@@ -69,7 +89,7 @@ def main(argv=None):
 
     m = enclosed_mass(dens, r)
     save_mass_profile(args.output, r, m, header=header)
-    print(f"Wrote {args.output}: {header}; M(<{args.rmax:g} pc) = {m[-1]:.4e} Msun")
+    print(f"Wrote {args.output}: {header}; M(<{rmax:g} pc) = {m[-1]:.4e} Msun")
 
 
 if __name__ == "__main__":

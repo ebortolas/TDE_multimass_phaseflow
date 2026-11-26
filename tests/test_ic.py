@@ -7,7 +7,9 @@ from scipy import integrate
 from phaseflow_multimass import cli_ic, cli_profile
 from phaseflow_multimass.imf import BrokenPowerLawIMF
 from phaseflow_multimass.populations import (COMPACT_REMNANT, MAIN_SEQUENCE, WHITE_DWARF,
-                                             assign_capture_radii, generate_families)
+                                             assign_capture_radii, complete_mass_edges,
+                                             generate_families, required_mass_edges)
+from phaseflow_multimass.outputs import read_mass_families
 from phaseflow_multimass.stellar_evolution import (RemnantMassTable, remnant_mass_madau,
                                                    turnoff_mass, ms_lifetime_gyr, wd_mass)
 from phaseflow_multimass.units import T0_GYR, gravitational_radius_pc
@@ -71,6 +73,23 @@ def test_stellar_evolution_values():
     assert wd_mass(0.5) == 0.5
     assert np.isnan(wd_mass(10.0))
     assert turnoff_mass(ms_lifetime_gyr(1.7)) == pytest.approx(1.7)
+    assert turnoff_mass(ms_lifetime_gyr(1.7, "powerlaw"), "powerlaw") == pytest.approx(1.7)
+
+
+def test_lifetime_prescriptions():
+    m = np.array([0.6, 0.8, 1.0, 2.0, 5.0, 20.0, 100.0, 150.0])
+    np.testing.assert_allclose(turnoff_mass(ms_lifetime_gyr(m)), m, rtol=1e-10)
+    # power law of Bortolas (2022)
+    np.testing.assert_allclose(ms_lifetime_gyr(m, "powerlaw"), 10 * m ** -2.5)
+    # fit: ~10 Gyr at 1 Msun, Raiteri et al. (1996) at low mass, ~3 Myr floor for massive stars
+    t = ms_lifetime_gyr(m)
+    assert t[2] == pytest.approx(9.85, rel=0.01)
+    assert 2.8e-3 < t[-1] < 3.2e-3 and np.all(np.diff(t) < 0)
+    assert turnoff_mass(1.0) == pytest.approx(2.11, rel=0.01)
+    assert np.isinf(turnoff_mass(0.0)) and np.isinf(turnoff_mass(2e-3))
+    assert np.isinf(turnoff_mass(0.0, "powerlaw"))
+    with pytest.raises(ValueError):
+        ms_lifetime_gyr(1.0, "raiteri")
     assert remnant_mass_madau(10.) == 1.4
     rem = RemnantMassTable("delayed")
     assert 1.0 < rem(10.0) < 2.5 and rem(40.0) > 5.0
@@ -114,7 +133,8 @@ def test_capture_radii():
 def test_cli_end_to_end(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     cli_profile.main(["--npoints", "60", "plummer-cusp", "--mcluster", "1e6", "--mbh", "1e3"])
-    cli_ic.main(["--mbhMass", "1e3", "--nbins", "20", "--eta-ryu", "--top-heavy", "1.7"])
+    cli_ic.main(["--mbhMass", "1e3", "--nbins", "20", "--eta-ryu", "--top-heavy", "1.7",
+                 "--single-mass"])
     ini = (tmp_path / "phaseflow_standard.ini").read_text()
     assert ini.count("density=encmass_") == 20
     assert "[PhaseFlow]" in ini and "fileOut=output_standard_" in ini
@@ -128,7 +148,8 @@ def test_cli_end_to_end(tmp_path, monkeypatch):
 def test_cli_analytic_density(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     cli_ic.main(["--mbhMass", "1e6", "--nbins", "15", "--density", "Dehnen",
-                 "--density-params", "gamma=1.5", "scaleRadius=10", "--total-mass", "1e8"])
+                 "--density-params", "gamma=1.5", "scaleRadius=10", "--total-mass", "1e8",
+                 "--single-mass"])
     ini = (tmp_path / "phaseflow_standard.ini").read_text()
     sections = ini.split("[PhaseFlow]")[0].split("\n\n")
     sections = [s for s in sections if s.strip()]
@@ -160,3 +181,93 @@ def test_cli_density_rejected_by_agama(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         cli_ic.main(["--density", "Dehnen", "--density-params", "gama=1.5",
                      "--total-mass", "1", "--no-output"])
+
+
+def test_cli_coulomb_log(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    args = ["--mbhMass", "100", "--nbins", "10", "--density", "Dehnen",
+            "--density-params", "gamma=1", "scaleRadius=2", "--total-mass", "1e6"]
+    cli_ic.main(args)
+    default = (tmp_path / "phaseflow_standard.ini").read_text()
+    lnl = float(default.split("coulombLog=")[1].split()[0])
+    assert lnl == pytest.approx(np.log(0.4 * 100 / 0.5), abs=0.5)      # ln(0.4 Mbh/<m>)
+    assert not (tmp_path / "phaseflow_singleM1.00R1.00.ini").exists()   # opt-in only
+    cli_ic.main(args + ["--coulomb-log", "12.5", "--single-mass"])
+    for name in ["phaseflow_standard.ini", "phaseflow_singleM1.00R1.00.ini"]:
+        assert "coulombLog=1.25000000000000e+01" in (tmp_path / name).read_text()
+
+
+def test_required_mass_edges():
+    assert required_mass_edges(1.0, 0.08, 100) == pytest.approx([1.0, 8.7])
+    assert required_mass_edges(12.0, 0.08, 100) == pytest.approx([12.0])      # no WDs
+    assert required_mass_edges(1.0, 0.08, 100, m_wd_max=8.0) == pytest.approx([1.0, 8.0])
+    edges, added = complete_mass_edges([0.05, 1, 5, 20, 100], 1.0)
+    assert added == pytest.approx([8.7])                                     # no NS/BH edge
+    np.testing.assert_allclose(edges, [0.05, 1, 5, 8.7, 20, 100])
+    assert complete_mass_edges(edges, 1.0)[1] == []                          # idempotent
+    assert complete_mass_edges([0.05, 1, 5, 20, 100], 1.0, m_wd_max=7.5)[1] == pytest.approx([7.5])
+    with pytest.raises(ValueError):
+        complete_mass_edges([1, 0.5, 10], 1.0)
+
+
+def test_families_with_custom_edges():
+    imf = BrokenPowerLawIMF.kroupa(0.05, 100.)
+    with pytest.raises(ValueError):                  # the 8.7 edge is missing
+        generate_families(imf, 0, 1.0, edges=[0.05, 1, 5, 20, 100])
+    edges, _ = complete_mass_edges([0.05, 1, 5, 20, 100], 1.0)
+    fam = generate_families(imf, 0, 1.0, edges=edges)
+    assert list(fam.kind) == ["MS", "WD", "WD", "NS/BH", "NS/BH"]
+    assert np.sum(fam.number) == pytest.approx(1.0)
+    np.testing.assert_allclose(fam.m_initial, np.sqrt(edges[:-1] * edges[1:]))
+    # a different WD/NS transition
+    fam2 = generate_families(imf, 0, 1.0, m_wd_max=7.5, edges=[0.05, 1, 5, 7.5, 20, 100])
+    assert list(fam2.kind) == ["MS", "WD", "WD", "NS/BH", "NS/BH"]
+    with pytest.raises(ValueError):
+        generate_families(imf, 10, 1.0, m_wd_max=10.0)
+
+
+def test_white_dwarf_capture_exponent():
+    # WDs tidally disrupted around a light BH scale like MS stars (r_t ∝ M_bh^1/3);
+    # around a massive BH they are swallowed whole (exponent 1)
+    fam = generate_families(BrokenPowerLawIMF.kroupa(), 40, mbreak=1.0)
+    wd = fam.kind == WHITE_DWARF
+    light = assign_capture_radii(fam, 1e3)
+    np.testing.assert_allclose(light.capture_radius_exponent[wd], 1 / 3)
+    np.testing.assert_allclose(light.capture_mass_fraction[wd], 0.3)
+    heavy = assign_capture_radii(fam, 1e8)
+    np.testing.assert_allclose(heavy.capture_radius_exponent[wd], 1.0)
+    np.testing.assert_allclose(heavy.capture_mass_fraction[wd], 1.0)
+
+
+def test_cli_mass_edges(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cli_ic.main(["--mbhMass", "1e6", "--mBreak", "1", "--mass-edges", "0.05", "1", "5", "20", "100",
+                 "--density", "Dehnen", "--density-params", "gamma=1.5", "scaleRadius=10",
+                 "--total-mass", "1e8"])
+    ini = (tmp_path / "phaseflow_standard.ini").read_text()
+    fam = read_mass_families(tmp_path / "phaseflow_standard_families.dat")
+    assert ini.count("density=Dehnen") == len(fam) == 5
+    np.testing.assert_allclose(fam["m_lo"][1:], fam["m_hi"][:-1])
+    assert 8.7 in list(fam["m_lo"]) and list(fam["kind"]) == ["MS", "WD", "WD", "NS", "BH"]
+    assert fam["mass_frac"].sum() == pytest.approx(1.0)
+    # the default log binning writes the families file too
+    cli_ic.main(["--mbhMass", "1e6", "--nbins", "12", "--density", "Dehnen", "--density-params",
+                 "gamma=1.5", "scaleRadius=10", "--total-mass", "1e8", "-i", "log"])
+    assert len(read_mass_families(tmp_path / "log_standard_families.dat")) == 12
+    # WD/NS transition set on the command line
+    cli_ic.main(["--mbhMass", "1e6", "--mBreak", "1", "--m-wd-max", "8", "--mass-edges", "0.05", "1",
+                 "20", "100", "--density", "Dehnen", "--density-params", "gamma=1.5",
+                 "scaleRadius=10", "--total-mass", "1e8", "-i", "wd8"])
+    fam = read_mass_families(tmp_path / "wd8_standard_families.dat")
+    assert list(fam["m_hi"]) == [1, 8, 20, 100] and list(fam["kind"]) == ["MS", "WD", "NS", "BH"]
+    with pytest.raises(SystemExit):
+        cli_ic.main(["--m-wd-max", "9.5", "--no-output"])
+
+
+def test_milky_way_profile_matches_ic_tool(tmp_path, monkeypatch):
+    # phaseflow-mass-profile milky-way reproduces the grid of phaseflow-multimass-ic --milky-way
+    pytest.importorskip("agama")
+    monkeypatch.chdir(tmp_path)
+    cli_ic.main(["--milky-way", "--nsc-sersic", "3", "--mBreak", "2", "--nbins", "20"])
+    cli_profile.main(["-o", "prof.ic", "milky-way", "--nsc-sersic", "3"])
+    np.testing.assert_allclose(np.loadtxt("prof.ic"), np.loadtxt("encmass_total.ic"), rtol=1e-12)

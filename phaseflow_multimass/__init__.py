@@ -23,9 +23,10 @@ from .analysis import (compute_avg_event_rate, event_rate_vs_time, get_event_rat
                        obtain_q, peak_radius, tot_density, tot_mass)
 from .imf import BrokenPowerLawIMF
 from .outputs import (RunFiles, family_table, find_snapshots, parse_params,
-                      read_family_snapshot, read_log_file, read_param_values)
-from .populations import (MassFamilies, assign_capture_radii, generate_families,
-                          initial_mass_bins)
+                      read_family_snapshot, read_log_file, read_mass_families,
+                      read_param_values)
+from .populations import (MassFamilies, assign_capture_radii, complete_mass_edges,
+                          generate_families, initial_mass_bins, required_mass_edges)
 from .units import T0_GYR, CodeUnits
 
 __version__ = "0.1.0"

@@ -11,3 +11,12 @@ dist/
 *.ini
 output_*
 ic_*.png
+
+# LaTeX build files of docs/
+docs/*.aux
+docs/*.log
+docs/*.out
+docs/*.toc
+docs/*.fls
+docs/*.fdb_latexmk
+docs/*.synctex.gz

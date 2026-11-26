@@ -9,28 +9,40 @@ Conventions
 * "Events" are cumulative *numbers* of objects captured or disrupted,
   ``N(t) = -Msink(t) / Mstar``. :func:`get_noncumul_rate` differentiates them
   into a rate.
-* A family is a main-sequence (TDE) family if its
-  ``captureRadiusScalingExp < 0.5`` and a compact-object family otherwise
-  (see :mod:`phaseflow_multimass.populations`).
+* Families are classified with the families file written with the initial
+  conditions (``<ini>_standard_families.dat``, column ``kind``: MS, WD, NS,
+  BH), found automatically next to the run's ``.log`` file or passed as
+  ``families=``. A family is a main-sequence TDE family if it is ``MS`` and
+  tidally disrupted (``captureRadiusScalingExp < 0.5``); every other family
+  (WDs, NSs, BHs, and MS stars swallowed whole) is a compact-object family.
+* Without a families file (runs made before 2026-11-26, where WDs had
+  ``captureRadiusScalingExp = 1``), the exponent alone is used:
+  ``< 0.5`` means an MS TDE family.
 
 Typical use::
 
     run = find_snapshots("mbreak2_n2/kroupa/output_st*")
     t_gyr, rate = event_rate_vs_time(run, masstimecorrection=True,
-                                     earlymasstimecorrection=initial_mass_bins(100))
+                                     earlymasstimecorrection=True)   # m_ini from the families file
 """
 
+import os
+import warnings
+
 import numpy as np
+import pandas as pd
 from scipy.interpolate import splev, splrep
 
-from .outputs import (RunFiles, family_index, find_snapshots, global_param,
-                      read_family_snapshot, read_header, read_log_file, read_param_values)
+from .outputs import (RunFiles, family_index, find_families_file, find_snapshots,
+                      global_param, read_family_snapshot, read_header, read_log_file,
+                      read_mass_families, read_param_values)
+from .populations import M_BH_REMNANT_MIN
 from .stellar_evolution import turnoff_mass
 from .units import T0_GYR
 
 #: Mass [Msun] above which a compact remnant counts as a black hole in
 #: :func:`get_event_rate`.
-M_BH_MIN = 3.0
+M_BH_MIN = M_BH_REMNANT_MIN
 #: Mass [Msun] above which a compact remnant counts as a neutron star (up to
 #: :data:`M_BH_MIN`). Objects below this are white dwarfs and directly
 #: captured low-mass stars or brown dwarfs.
@@ -48,22 +60,55 @@ def _family_column(dflog, prefix, idx):
     return dflog[cols[idx]]
 
 
-def default_t_to_m(t_code, t0_gyr=T0_GYR, age_offset_gyr=0.0):
+def default_t_to_m(t_code, t0_gyr=T0_GYR, age_offset_gyr=0.0, prescription="fit"):
     """Main-sequence turn-off mass at code time ``t_code``.
 
     ``age_offset_gyr`` is the age of the population at ``t = 0``. The notebooks
     used it for restarted runs, e.g. ``age_offset_gyr=5.0``.
+    ``prescription`` selects the stellar lifetimes (see
+    :func:`~phaseflow_multimass.stellar_evolution.ms_lifetime_gyr`); use
+    ``"powerlaw"`` to reproduce Bortolas (2022).
     """
-    return turnoff_mass(np.asarray(t_code) * t0_gyr + age_offset_gyr)
+    return turnoff_mass(np.asarray(t_code) * t0_gyr + age_offset_gyr, prescription)
 
 
 # ============================================================================ #
 # Event rates
 # ============================================================================ #
+def resolve_families(families="auto", logname=None):
+    """Return the families table of a run as a DataFrame, or None.
+
+    Parameters
+    ----------
+    families : "auto", str, os.PathLike, pandas.DataFrame or None
+        ``"auto"``: look for the families file next to ``logname``
+        (:func:`~phaseflow_multimass.outputs.find_families_file`). A path:
+        read that file. A DataFrame (from
+        :func:`~phaseflow_multimass.outputs.read_mass_families`): use it.
+        None: no table.
+    logname : str, optional
+        The run's ``.log`` file, for ``"auto"``.
+    """
+    if families is None or families is False:
+        return None
+    if isinstance(families, pd.DataFrame):
+        return families
+    if isinstance(families, str) and families == "auto":
+        found = find_families_file(logname) if logname else None
+        if found is None:
+            if logname:
+                warnings.warn(f"no families file found next to {logname}: classifying families "
+                              "by captureRadiusScalingExp (< 0.5 = MS TDE), which is correct "
+                              "only for runs made before 2026-11-26", stacklevel=3)
+            return None
+        families = found
+    return read_mass_families(families)
+
+
 def get_event_rate(family, logname=None, dflog=None, line_params=None, tde=True,
                    capture=False, masstimecorrection=False, earlymasstimecorrection=None,
                    t_to_m=default_t_to_m, capture_bh=True, capture_ns=True, capture_bd=True,
-                   m_ref=2.0):
+                   m_ref=2.0, families="auto"):
     """Cumulative number of events of one family as a function of time.
 
     Parameters
@@ -76,19 +121,23 @@ def get_event_rate(family, logname=None, dflog=None, line_params=None, tde=True,
     dflog, line_params : optional
         See ``logname``.
     tde : bool
-        Count tidal disruptions of main-sequence stars (families with
-        ``captureRadiusScalingExp < 0.5``).
+        Count tidal disruptions of main-sequence stars (MS families with
+        ``captureRadiusScalingExp < 0.5``; see the module notes).
     capture : bool
-        Count events of compact-object families (exponent > 0.5), filtered by
-        ``capture_bh``, ``capture_ns`` and ``capture_bd``.
+        Count events of compact-object families (WDs, NSs, BHs, and MS stars
+        swallowed whole), filtered by ``capture_bh``, ``capture_ns`` and
+        ``capture_bd``.
     masstimecorrection : bool
         For MS families, stop counting once the turn-off mass
         ``t_to_m(t)`` falls below the stellar mass: the stars have left the
         main sequence. Phaseflow does not evolve stars, so it would otherwise
         keep disrupting them.
-    earlymasstimecorrection : array_like, optional
-        Initial (ZAMS) masses of all families in file order, for example
-        ``initial_mass_bins(100)`` or ``MassFamilies.m_initial``. If given and
+    earlymasstimecorrection : True, array_like or str, optional
+        Initial (ZAMS) masses of all families in file order: True to take them
+        from the families file (``families``), an array such as
+        ``initial_mass_bins(100)`` or ``MassFamilies.m_initial``, or the path
+        of a families file. Runs with ``--mass-edges`` need the families file,
+        since their bins are not logarithmic. If given and
         ``tde`` is True, compact-remnant families whose progenitors would
         still be on the MS at time ``t`` (``t_to_m(t) > m_ini``) get an
         estimated TDE count instead. The estimate is the TDE history of the
@@ -98,13 +147,17 @@ def get_event_rate(family, logname=None, dflog=None, line_params=None, tde=True,
     t_to_m : callable
         Turn-off mass [Msun] as a function of code time.
     capture_bh, capture_ns, capture_bd : bool
-        With ``capture=True``, which compact families to count: BHs
-        (``Mstar > 3``), NSs (``1.27 < Mstar <= 3``), and light objects
-        (``Mstar <= 1.27``: WDs, directly captured low-mass stars and brown
-        dwarfs).
+        With ``capture=True``, which compact families to count: BHs, NSs, and
+        light objects (WDs and MS stars swallowed whole). With a families
+        file the ``kind`` column decides; without it, ``Mstar > 3`` (BH),
+        ``1.27 < Mstar <= 3`` (NS) and ``Mstar <= 1.27`` (light objects).
     m_ref : float
         Largest initial mass of the reference MS family for
         ``earlymasstimecorrection``.
+    families : "auto", str, DataFrame or None
+        Families table used to classify the family; see
+        :func:`resolve_families`. ``"auto"`` finds it next to ``logname``
+        (when ``dflog`` is passed instead, pass the table or its path).
 
     Returns
     -------
@@ -113,17 +166,19 @@ def get_event_rate(family, logname=None, dflog=None, line_params=None, tde=True,
     events : numpy.ndarray
         Cumulative number of events.
     """
+    fam_table = resolve_families(families, logname)
     if logname:
         dflog, line_params = read_log_file(logname)
     idx = family_index(family)
     mstar, _, cap_exp, _ = read_param_values(line_params, family)
+    kind = str(fam_table["kind"].iloc[idx]) if fam_table is not None else None
     time = dflog["Time"]
     zero = np.zeros(len(time))
 
     def sink_events(i, m):
         return -np.asarray(_family_column(dflog, "Msink", i), dtype=float) / m
 
-    if cap_exp < 0.5:                                   # main-sequence TDE family
+    if cap_exp < 0.5 and kind in (None, "MS"):          # main-sequence TDE family
         if not tde:
             return time, zero
         events = sink_events(idx, mstar)
@@ -133,31 +188,44 @@ def get_event_rate(family, logname=None, dflog=None, line_params=None, tde=True,
                 events[off_ms] = events[off_ms][0]       # freeze at the turn-off time
         return time, events
 
-    if cap_exp > 0.5:                                   # compact-object family
-        # (the notebook passed ``False`` to disable the correction)
-        early = earlymasstimecorrection is not None and earlymasstimecorrection is not False
-        if tde and early:
-            m_ini_all = np.asarray(earlymasstimecorrection)
-            m_ini = m_ini_all[idx]
-            still_ms = np.asarray(t_to_m(time)) > m_ini
-            if not np.any(still_ms):
-                return time, zero
-            i_ref = np.flatnonzero(m_ini_all <= m_ref)[-1]
-            m_ref_ini = m_ini_all[i_ref]
-            n_fam = _family_column(dflog, "Mass", idx).iloc[0] / mstar
-            n_ref = _family_column(dflog, "Mass", i_ref).iloc[0] / m_ref_ini
-            events = sink_events(i_ref, m_ref_ini) * n_fam / n_ref
-            if np.any(~still_ms):
-                events[~still_ms] = events[~still_ms][0]
-            return time, events
-        if capture:
-            if mstar > M_BH_MIN:
-                wanted = capture_bh
-            elif mstar > M_NS_MIN:
-                wanted = capture_ns
-            else:
-                wanted = capture_bd
-            return time, (sink_events(idx, mstar) if wanted else zero)
+    # compact-object family: WD, NS, BH, or an MS star swallowed whole
+    # (the notebook passed ``False`` to disable the correction)
+    early = earlymasstimecorrection is not None and earlymasstimecorrection is not False
+    if tde and early:
+        if earlymasstimecorrection is True:
+            if fam_table is None:
+                raise ValueError("earlymasstimecorrection=True needs the families file "
+                                 "(pass families=<path>)")
+            earlymasstimecorrection = fam_table["m_ini"]
+        elif isinstance(earlymasstimecorrection, (str, os.PathLike)):
+            earlymasstimecorrection = read_mass_families(earlymasstimecorrection)["m_ini"]
+        m_ini_all = np.asarray(earlymasstimecorrection, dtype=float)
+        m_ini = m_ini_all[idx]
+        still_ms = np.asarray(t_to_m(time)) > m_ini
+        if not np.any(still_ms):
+            return time, zero
+        i_ref = np.flatnonzero(m_ini_all <= m_ref)[-1]
+        m_ref_ini = m_ini_all[i_ref]
+        n_fam = _family_column(dflog, "Mass", idx).iloc[0] / mstar
+        n_ref = _family_column(dflog, "Mass", i_ref).iloc[0] / m_ref_ini
+        events = sink_events(i_ref, m_ref_ini) * n_fam / n_ref
+        if np.any(~still_ms):
+            events[~still_ms] = events[~still_ms][0]
+        return time, events
+    if capture:
+        if kind == "BH":
+            wanted = capture_bh
+        elif kind == "NS":
+            wanted = capture_ns
+        elif kind in ("WD", "MS"):
+            wanted = capture_bd
+        elif mstar > M_BH_MIN:
+            wanted = capture_bh
+        elif mstar > M_NS_MIN:
+            wanted = capture_ns
+        else:
+            wanted = capture_bd
+        return time, (sink_events(idx, mstar) if wanted else zero)
     return time, zero
 
 
@@ -177,7 +245,8 @@ def get_total_event_rate(logname, family_list, nskip=1, capture_bd=False, **kwar
         See :func:`get_event_rate`. The default here is False, as in the
         original code; in :func:`get_event_rate` it is True.
     **kwargs
-        Passed to :func:`get_event_rate`.
+        Passed to :func:`get_event_rate`. ``families`` defaults to
+        ``"auto"``: the families file next to ``logname``.
 
     Returns
     -------
@@ -186,6 +255,7 @@ def get_total_event_rate(logname, family_list, nskip=1, capture_bd=False, **kwar
     events : numpy.ndarray
         Cumulative number of events.
     """
+    kwargs["families"] = resolve_families(kwargs.get("families", "auto"), logname)
     dflog, line_params = read_log_file(logname, nskip=nskip)
     total = np.zeros(len(dflog))
     for fam in family_list:

@@ -14,6 +14,44 @@ package then reads the Phaseflow outputs to compute tidal disruption event
 (TDE) and capture rates, density profiles and loss-cone related quantities.
 There is the possibility to set the initial profile of the stellar system, the mass of the central MBH, the age of the stellar population and the number of stellar mass families, among the others.
 
+## Papers
+
+This package was used for
+
+> E. Bortolas (2022), *Tidal disruption events in post-starburst galaxies: the
+> importance of a complete stellar mass function*, MNRAS,
+> [doi:10.1093/mnras/stac262](https://doi.org/10.1093/mnras/stac262),
+> [arXiv:2201.08397](https://arxiv.org/abs/2201.08397).
+
+That paper is the main reference for the code and its tests. The regression
+checks against the original scripts, the Milky Way nuclear star cluster setup
+(`--milky-way`, `--nsc-sersic`, `--fixed-nob-mass`, top-heavy IMFs) and
+`examples/paper_plots.py` all follow it.
+
+Some parts come instead from
+
+> V. L. Tang, P. Madau, E. Bortolas, E. W. Peng (2023), *Searching for
+> Intermediate Mass Black Holes in Globular Clusters Through Tidal Disruption
+> Events*, [arXiv:2312.11887](https://arxiv.org/abs/2312.11887),
+
+which studies IMBHs of 10^3–10^5 Msun in globular clusters: the Plummer
+cluster with a central cusp (`phaseflow-mass-profile plummer-cusp`) and
+P. Madau's remnant-mass prescription (`--madau-mf`).
+
+If you use this code, please cite the paper(s) relevant to your setup, as well
+as Phaseflow (Vasiliev 2017, ApJ 848, 10) and Agama (Vasiliev 2019, MNRAS 482, 1525).
+
+## Documentation
+
+[`docs/ic_methods.tex`](docs/ic_methods.tex) describes the physical model behind
+the initial conditions, as the methods section of a paper (IMF, binning, stellar
+evolution, capture radii, density profiles, Phaseflow parameters, references),
+with the command-line options and worked setups in the appendices. The compiled
+[`docs/ic_methods.pdf`](docs/ic_methods.pdf) is in the repository; rebuild it with
+`latexmk -pdf ic_methods.tex` in `docs/`. Its turn-off-mass figure is made by
+`docs/make_turnoff_figure.py` (needs the SEVN PARSEC tables). The
+post-processing is not covered yet.
+
 ## Installation
 
 ```bash
@@ -46,13 +84,18 @@ Write the total enclosed-mass profile `r [pc]  M(<r) [Msun]` to
 `encmass_total.ic`. Any file in this format works. Two models are built in:
 
 ```bash
-# Plummer cluster with a gamma=1.75 cusp around an IMBH (the model of piero_ic*.py)
+# Plummer cluster with a gamma=1.75 cusp around an IMBH (Tang et al. 2023; piero_ic*.py)
 phaseflow-mass-profile plummer-cusp --mcluster 2e6 --mbh 2e3
 phaseflow-mass-profile plummer-cusp --log-rho-core 5.5 --mbh 1e3
 
 # Milky Way: Sersic bulge + Sersic nuclear star cluster (needs agama)
 phaseflow-mass-profile milky-way --nsc-sersic 3
 ```
+
+The `milky-way` defaults reproduce the profile of Bortolas (2022) exactly: 400
+radial points from the direct-capture radius `4 G M_bh / c²` of a `4e6` Msun BH
+(`--mbh`, `--nrg`) to 10 kpc. This is the same table that
+`phaseflow-multimass-ic --milky-way` builds internally (step 2).
 
 ### 2. Multi-mass initial conditions
 
@@ -66,8 +109,12 @@ This writes:
   the family's mass fraction (so the initial conditions are unsegregated);
   only when the density is given as a file;
 * `phaseflow_standard.ini`: the multi-mass run, with output prefix `output_standard_`;
-* `phaseflow_singleM1.00R1.00.ini`: a comparison run where every star has 1 Msun
-  and 1 Rsun (skip it with `--no-single-mass`);
+* `phaseflow_standard_families.dat`: a table of the families, one row per `.ini`
+  section (bin edges `m_lo`, `m_hi` and centre `m_ini` in initial mass, `Mstar`,
+  kind `MS`/`WD`/`NS`/`BH`, number, mass fraction, capture parameters), read by
+  the post-processing (`pm.read_mass_families`);
+* `phaseflow_singleM1.00R1.00.ini`, only with `--single-mass`: a comparison run
+  where every star has 1 Msun and 1 Rsun;
 * `ic_*.png`: diagnostic plots, with `--make-plot`.
 
 #### Initial density: file or analytic profile
@@ -114,7 +161,9 @@ fraction.
    before anything is written, so a typo such as `gama=1.5` stops with an error.
    `mass` must not be among the parameters.
 
-The Milky Way setup used in the paper builds its profile internally:
+The Milky Way setup of Bortolas (2022) builds its profile internally (the same
+as running `phaseflow-mass-profile milky-way --nsc-sersic 3` first and passing
+`--density encmass_total.ic`):
 
 ```bash
 phaseflow-multimass-ic --milky-way --nsc-sersic 3 --eta-ryu --fixed-nob-mass 1.0 \
@@ -130,7 +179,9 @@ Main options (see `phaseflow-multimass-ic --help` for all of them):
 | `--total-mass` | total stellar mass of the analytic profile [Msun] | required with an analytic profile |
 | `--milky-way`, `--nsc-sersic` | build the Milky Way bulge + NSC table instead (needs agama) | off, 2 |
 | `--mbhMass` | initial BH mass [Msun] | 4e6 |
-| `--nbins` | number of mass families | 100 |
+| `--nbins` | number of logarithmic mass bins (families) | 100 |
+| `--mass-edges M0 M1 ... MN` | bin edges in initial mass, instead of `--nbins` log bins (see below) | off |
+| `--m-wd-max` | largest initial mass that forms a white dwarf (below 9) | 8.7 |
 | `--mMin`, `--mMax` | IMF mass range [Msun] | 0.07, 150 |
 | `--mBreak` | main-sequence turn-off mass, which sets the population age | 1.25 |
 | `--top-heavy SLOPE` | top-heavy IMF slope above `--top-heavy-m-change` | Kroupa (2.3 above 0.5) |
@@ -139,21 +190,118 @@ Main options (see `phaseflow-multimass-ic --help` for all of them):
 | `--radius-bressan DIR` | MS radii from the Bressan/PARSEC tracks in DIR | power law |
 | `--remnant-table` | NS/BH remnant masses: `delayed`, `rapid`, `startrack` or a file | delayed |
 | `--madau-mf` | P. Madau's remnant-mass prescription | off |
-| `--bh-fraction`, `--low-mass-remn-fraction` | retained fraction of BHs ≥ 10 Msun / of lighter remnants | 1, 1 |
-| `--fixed-nob-mass MREF` | keep the number of objects of a population with turn-off mass MREF, instead of the total mass | off |
+| `--bh-fraction`, `--low-mass-remn-fraction` | fraction of remnants kept in the system, for BHs ≥ 10 Msun / lighter NSs and BHs (see below) | 1, 1 |
+| `--fixed-nob-mass MREF` | normalise to the number of objects of a reference population with turn-off mass MREF (see below) | off |
+| `--single-mass` | also write a single-mass comparison run (1 Msun, 1 Rsun) | off |
+| `--coulomb-log LNLAMBDA` | Coulomb logarithm written to the `.ini` files (see below) | ln(0.4 M_bh / ⟨m⟩) |
 | `--tTotal`, `--tOutput` | run length and output interval [Gyr] | 14, 0.05 |
 | `--eps-integration`, `--gridSizeDF` | Phaseflow accuracy and grid size | 1e-4, 400 |
 
 **How the population is built.** The IMF is split into `nbins` logarithmic
-bins between `mMin` and `mMax`. Stars with initial mass `m ≤ mBreak` remain on
-the main sequence and are tidally disrupted
-(`captureMassFraction = 0.3`, `captureRadiusScalingExp = 1/3`). Stars with
-`mBreak < m ≤ 8.7` become white dwarfs. More massive stars become neutron stars
-or black holes, which are swallowed whole at `nrg` gravitational radii
-(`captureMassFraction = 1`, `captureRadiusScalingExp = 1`). Any object whose
-tidal radius is smaller than the direct-capture radius is also treated as a
-direct capture. Units are G = 1, 1 pc, 1 Msun, so the time unit is about
-14.92 Myr.
+bins between `mMin` and `mMax` (or into the bins of `--mass-edges`, below).
+Each bin is one family and takes the kind of object of its centre
+`sqrt(m_lo m_hi)`:
+
+* `m ≤ mBreak`: main-sequence stars, tidally disrupted at the tidal radius
+  (`captureMassFraction = 0.3`, `captureRadiusScalingExp = 1/3`);
+* `mBreak < m ≤ 8.7` (`--m-wd-max`): white dwarfs, also tidally disrupted
+  (`0.3`, `1/3`) around light BHs;
+* more massive stars: neutron stars and black holes, swallowed whole at `nrg`
+  gravitational radii (`captureMassFraction = 1`, `captureRadiusScalingExp = 1`).
+
+Any object whose tidal radius is smaller than the direct-capture radius is a
+direct capture too (`1`, `1`). With log bins a transition (`mBreak`,
+`--m-wd-max`) usually falls inside a bin, which then takes the kind of its
+centre: the transition is resolved to within one bin (a factor ~1.08 in mass
+with the default 100 bins). Units are G = 1, 1 pc, 1 Msun, so the time unit is
+about 14.92 Myr.
+
+**Remnant retention and fixed number of objects.**
+`--bh-fraction` and `--low-mass-remn-fraction` model the loss of compact
+remnants, e.g. through natal kicks: they multiply the number of objects of the
+families whose remnant mass is ≥ 10 Msun (black holes) or < 10 Msun (neutron
+stars and light black holes), by default 1 (all retained). `--fixed-nob-mass
+MREF` changes the normalisation: by default the families add up to the mass of
+the density profile; with it, the profile mass is that of a reference
+population with turn-off mass `MREF` (same IMF and bins), so that an older
+population (smaller `--mBreak`) has the same number of objects but less mass,
+because of stellar mass loss. Bortolas (2022) used `--fixed-nob-mass 1.0` to
+compare ages.
+
+**Custom mass bins.** Instead of `--nbins` logarithmic bins between `--mMin` and
+`--mMax`, give the bin edges in initial mass with `--mass-edges`; the first and
+last edge set the IMF range. Each bin is one family, classified by its centre
+`sqrt(m_lo m_hi)`, whose evolved mass is its `Mstar`.
+
+> **Important:** a bin must never contain two kinds of object, so an edge is
+> required wherever the kind changes:
+>
+> * at `--mBreak` (main-sequence stars below, evolved objects above), always;
+> * at `--m-wd-max` (8.7 Msun by default: white dwarfs below, neutron stars and
+>   black holes above), if `--mBreak` is below it, i.e. if the population is
+>   old enough to have white dwarfs.
+>
+> Neutron stars and black holes are treated alike (direct captures), so no edge
+> is needed between them. Missing edges are added automatically and listed in a
+> warning and in the header of the families file. Choose your edges so that the
+> added ones do not create very narrow bins. Edges are added **only** with
+> `--mass-edges`: the default `--nbins` log bins are never changed.
+
+```bash
+phaseflow-multimass-ic --mBreak 1 --mass-edges 0.05 1 5 20 100 ...
+#  WARNING: ... added: 8.7  ->  bins 0.05-1-5-8.7-20-100
+```
+
+Wide bins are much less accurate than narrow ones: in a test with an evolved
+Kroupa population, five wide bins got the BH capture counts wrong by 60-120%
+and the BH growth by 10-15%, while 8 log sub-bins per wide bin converged to
+~5%. Use wide bins as groups for the analysis (sum the families in each) rather
+than as single families when accuracy matters.
+
+**Coulomb logarithm.** Phaseflow uses a single Coulomb logarithm. By default
+it is `ln(0.4 M_bh / ⟨m⟩)` (`ln(0.4 M_bh / 1 Msun)` for the single-mass run),
+appropriate when a massive black hole dominates the region where the loss cone
+is fed, as in galactic nuclei. In star clusters where the black hole is light
+compared with the cluster (e.g. an IMBH in a massive cluster), relaxation is set
+by the cluster and `ln(γ N)` is more appropriate, with `N` the number of stars
+and `γ ≈ 0.11` for equal masses or `γ ≈ 0.02` for a multi-mass population
+(Giersz & Heggie 1994, 1996). Set it with `--coulomb-log`, which applies to
+both the multi-mass and the single-mass run:
+
+```bash
+# cluster of 1e6 Msun (N ≈ 1.7e6 stars with <m> ≈ 0.57 Msun): ln(0.02 N) ≈ 10.5
+phaseflow-multimass-ic --mbhMass 5e3 --coulomb-log 10.5 --density King \
+    --density-params W0=7 scaleRadius=3 trunc=1 --total-mass 1e6 --mMin 0.08 --mMax 100
+```
+
+**Stellar lifetimes and turn-off mass.** `--mBreak` is a mass; the age it
+corresponds to, and the turn-off mass at each time used by the analysis
+(`masstimecorrection`, `earlymasstimecorrection`), come from
+`stellar_evolution.ms_lifetime_gyr` and `turnoff_mass`. There are two
+prescriptions:
+
+* `"fit"` (default): `t = 2.30 Myr + 10^(0.99338 − 3.26633 x + 0.62009 x²)` Gyr,
+  with `x = log10(m/Msun)`. It is a fit to solar-metallicity lifetimes from
+  Raiteri, Villata & Navarro (1996, A&A 315, 105, eq. 3) for 0.6–2 Msun and
+  from the PARSEC tracks (Bressan et al. 2012, as tabulated in SEVN, Iorio et
+  al. 2023) for 2–150 Msun. It is accurate to ~10% (20% around 2 Msun, where
+  the two sources disagree), gives the ~3 Myr minimum lifetime of massive
+  stars, and its turn-off mass has a closed form.
+* `"powerlaw"`: `t = 10 Gyr · m^-2.5`, the prescription of the original code,
+  **used in Bortolas (2022)**. It agrees with the fit above ~5 Gyr but gives
+  turn-off masses 15–25% too high between ~30 Myr and ~3 Gyr (e.g. 2.5
+  instead of 2.1 Msun at 1 Gyr), and is wrong for massive stars.
+
+| age | 3 Myr | 10 Myr | 100 Myr | 1 Gyr | 10 Gyr | 13 Gyr |
+|---|---|---|---|---|---|---|
+| turn-off mass, `"fit"` [Msun] | 137 | 17.6 | 5.11 | 2.11 | 1.00 | 0.92 |
+| turn-off mass, `"powerlaw"` [Msun] | 25.7 | 15.8 | 6.31 | 2.51 | 1.00 | 0.90 |
+
+```python
+from phaseflow_multimass.stellar_evolution import turnoff_mass
+mbreak = turnoff_mass(1.0)                        # 2.11 Msun at 1 Gyr (default fit)
+mbreak_paper = turnoff_mass(1.0, "powerlaw")      # 2.51 Msun, as in Bortolas (2022)
+```
 
 ### 3. Run Phaseflow
 
@@ -168,8 +316,15 @@ import phaseflow_multimass as pm
 
 run = pm.find_snapshots("mbreak2_n2/kroupa/output_st*")   # (basename, logname, time_list, family_list)
 
-# TDE rate [1/yr] against time [Gyr], with the main-sequence lifetime corrections used in the paper
-t_gyr, rate = pm.event_rate_vs_time(run, masstimecorrection=True,
+# TDE rate [1/yr] against time [Gyr], with the main-sequence lifetime corrections of Bortolas (2022);
+# the families file next to the log is found automatically (initial masses and kinds)
+t_gyr, rate = pm.event_rate_vs_time(run, masstimecorrection=True, earlymasstimecorrection=True)
+fam = pm.read_mass_families("phaseflow_standard_families.dat")   # m_lo, m_hi, m_ini, Mstar, kind, ...
+
+# runs of Bortolas (2022), which have no families file: initial masses of the log bins,
+# classification by captureRadiusScalingExp, power-law lifetimes
+t2m = lambda t: pm.analysis.default_t_to_m(t, prescription="powerlaw")
+t_gyr, rate = pm.event_rate_vs_time(run, masstimecorrection=True, t_to_m=t2m, families=None,
                                     earlymasstimecorrection=pm.initial_mass_bins(100))
 
 # compact-object captures instead
@@ -180,7 +335,19 @@ rho, r = pm.tot_density(run.basename, run.time_list[-1], run.family_list)
 q = pm.obtain_q(run.basename, run.logname, run.time_list[-1], run.family_list, run.family_list[0])
 ```
 
-`examples/paper_plots.py` reproduces the main figures of the paper (event
+**How families are classified.** The post-processing needs to know which
+families are main-sequence stars (TDEs) and which are compact objects. It reads
+the `kind` column of the families file written with the initial conditions:
+`get_total_event_rate` and `event_rate_vs_time` find it automatically in the
+directory of the run's `.log` (its header line `fileOut = ...` names the run);
+otherwise pass `families="path/to/phaseflow_standard_families.dat"`. An `MS`
+family with `captureRadiusScalingExp < 0.5` is a TDE family; WDs, NSs, BHs and
+MS stars swallowed whole are compact objects. Runs without a families file
+(made before 2026-11-26) are classified by the exponent alone (`< 0.5` = MS
+TDEs), which was correct then because WDs had exponent 1; a warning says so.
+Pass `families=None` to skip the lookup.
+
+`examples/paper_plots.py` reproduces the main figures of Bortolas (2022) (event
 rates for different IMFs and NSC Sersic indices, and the density evolution)
 from a grid of runs, and can serve as a template.
 
@@ -190,13 +357,13 @@ from a grid of runs, and can serve as a template.
 |---|---|
 | `units` | constants, `CodeUnits` (G = 1), `T0_GYR`, gravitational radius |
 | `imf` | `BrokenPowerLawIMF` (Kroupa, top-heavy), with analytic bin integrals |
-| `stellar_evolution` | MS radii (power law, Bressan tracks), WD mass and radius, NS/BH remnant masses, MS lifetime and turn-off mass |
+| `stellar_evolution` | MS radii (power law, Bressan tracks), WD mass and radius, NS/BH remnant masses, stellar lifetime (fit to Raiteri+96/PARSEC, or the m^-2.5 law of Bortolas 2022) and turn-off mass |
 | `tidal` | Ryu et al. (2020) η, tidal and capture radii |
-| `populations` | `generate_families`, `assign_capture_radii`, `MassFamilies` |
+| `populations` | `generate_families` (log bins or custom `edges`), `required_mass_edges`, `complete_mass_edges`, `assign_capture_radii`, `save_families`, `MassFamilies` |
 | `profiles` | Milky Way and Plummer+cusp models, enclosed-mass tables, analytic Agama profiles (`analytic_density`, `parse_density_params`), Stone et al. (2018) reference profile |
 | `inifile` | Phaseflow `.ini` writers (`write_species`, `density_spec`, `write_phaseflow_section`) |
-| `outputs` | readers for `.log` files and snapshots, `find_snapshots` |
-| `analysis` | event rates, total density and mass, diffusion coefficient, `q`, fluxes, small fitting helpers |
+| `outputs` | readers for `.log` files and snapshots, `find_snapshots`, `read_mass_families`, `find_families_file` |
+| `analysis` | event rates (families classified with `resolve_families`), total density and mass, diffusion coefficient, `q`, fluxes, small fitting helpers |
 | `plotting` | diagnostic plots of the initial conditions |
 | `cli_ic`, `cli_profile` | the two command-line tools |
 | `data/` | remnant-mass tables (`tfin_mzams_mfin_mrem_{delayed,rapid,startrack}.dat`) |
@@ -219,8 +386,8 @@ from a grid of runs, and can serve as a template.
 
 ### Changes in behaviour
 
-The tests compared the new code with the original scripts. The `.ini` and
-`encmass_*.ic` files agree to better than 2e-9: the IMF bin integrals are now
+The tests compared the new code with the original scripts. With the original
+settings, the `.ini` and `encmass_*.ic` files agree to better than 2e-9: the IMF bin integrals are now
 analytic instead of `scipy.integrate.quad`. The post-processing results are
 identical on existing runs. The deliberate differences are:
 
@@ -235,6 +402,21 @@ identical on existing runs. The deliberate differences are:
 * **Time unit.** The analysis uses the exact `T0_GYR = 0.014920 Gyr`, also in
   the default MS turn-off time. The notebooks used `1.5e-2`; pass
   `t0_gyr=1.5e-2` to reproduce them exactly.
+* **Stellar lifetimes.** The default lifetime and turn-off mass now come
+  from a fit to Raiteri et al. (1996) and PARSEC lifetimes instead of
+  `10 Gyr · m^-2.5` (see "Stellar lifetimes and turn-off mass" above). This
+  changes `masstimecorrection` and `earlymasstimecorrection` in the analysis.
+  Pass `prescription="powerlaw"` (or `t_to_m` built with it) to reproduce
+  Bortolas (2022); `examples/paper_plots.py` does so by default.
+* **White dwarfs.** Tidally disrupted WDs now have
+  `captureRadiusScalingExp = 1/3` (their tidal radius scales as `M_bh^(1/3)`),
+  not 1. The original used 1 so that the post-processing, which classified
+  families by the exponent, would count them as compact objects; the
+  post-processing now uses the `kind` column of the families file instead
+  (see "How families are classified").
+* **Single-mass run.** The comparison run with 1 Msun, 1 Rsun stars is now
+  written only with `--single-mass` (the original always wrote it;
+  `--no-single-mass` is still accepted and does nothing).
 * **Fixed bugs.** `read_log_file` and `read_family_snapshot` returned the
   wrong values for some flag combinations (`~` on Python booleans).
   `get_global_properties` read an undefined global `time_list`.
@@ -245,6 +427,9 @@ identical on existing runs. The deliberate differences are:
 * `--top-heavy` now requires a slope. Previously, `--top-heavy` without a
   value silently gave Kroupa.
 * `--radius-bressan` now takes the directory of the PARSEC tracks.
+* `phaseflow-mass-profile milky-way` uses by default the radial grid of the
+  paper (see step 1), so its table is identical to the one of
+  `phaseflow-multimass-ic --milky-way`.
 * `--mass-profile` is now called `--density` (the old name still works), and
   it also accepts an analytic profile name. The single-mass run now uses the
   given profile file; the original always wrote `encmass_total.ic`.
@@ -264,6 +449,11 @@ pytest
 ```
 
 The tests check the IMF against the original implementation and against
-numerical quadrature, the population and capture-radius logic, an end-to-end
-run of the command-line tools, and the output readers and rate calculations
-on synthetic Phaseflow runs.
+numerical quadrature, the stellar lifetimes, the population, bin-edge and
+capture-radius logic, an end-to-end run of the command-line tools (including
+`--mass-edges`, the families file and the Milky Way profile), and the output
+readers, the classification of families and the rate calculations on
+synthetic Phaseflow runs. The configurations tested and the regression
+checks against the original scripts refer mainly to the setup of Bortolas
+(2022); the Plummer+cusp profile and the Madau remnant masses are those of
+Tang et al. (2023).

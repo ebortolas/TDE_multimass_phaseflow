@@ -4,13 +4,16 @@ The IMF is split into logarithmically spaced bins in *initial* mass. Each bin
 becomes one Phaseflow family, and its objects are evolved to the age set by
 the break (turn-off) mass ``mbreak``:
 
-====================  ==========================  ================  =========================
-initial mass          object                      evolved mass      radius
-====================  ==========================  ================  =========================
-m <= mbreak           main-sequence star          m                 MS mass-radius relation
-mbreak < m <= 8.7     white dwarf                 :func:`wd_mass`   :func:`wd_radius`
-m > max(mbreak, 8.7)  neutron star / black hole   remnant relation  none (direct capture)
-====================  ==========================  ================  =========================
+=========================  ==========================  ================  =========================
+initial mass               object                      evolved mass      radius
+=========================  ==========================  ================  =========================
+m <= mbreak                main-sequence star          m                 MS mass-radius relation
+mbreak < m <= m_wd_max     white dwarf                 :func:`wd_mass`   :func:`wd_radius`
+m > max(mbreak, m_wd_max)  neutron star / black hole   remnant relation  none (direct capture)
+=========================  ==========================  ================  =========================
+
+``m_wd_max`` is 8.7 Msun by default. Bins are logarithmic by default, or set by
+explicit ``edges`` (:func:`complete_mass_edges`).
 
 Each family also gets the two loss-cone parameters that Phaseflow needs:
 
@@ -19,14 +22,15 @@ Each family also gets the two loss-cone parameters that Phaseflow needs:
   for direct captures.
 * ``captureRadiusScalingExp``: the exponent ``beta`` in
   ``r_capt ∝ M_bh^beta`` as the black hole grows. It is 1/3 for tidal
-  disruptions of MS stars (``r_t ∝ M_bh^(1/3)``) and 1 for direct captures
-  (``r_capt ∝ r_g ∝ M_bh``).
+  disruptions of MS stars and white dwarfs (``r_t ∝ M_bh^(1/3)``) and 1 for
+  direct captures (``r_capt ∝ r_g ∝ M_bh``).
 
-  The post-processing (:mod:`phaseflow_multimass.postprocessing`) uses this
-  exponent to tell MS tidal disruption events (``beta < 0.5``) from
-  compact-object events (``beta > 0.5``). White dwarfs always get
-  ``beta = 1``, so they count as compact objects even when they are tidally
-  disrupted.
+The kind of each family (MS, WD, NS, BH) is saved in the families file
+(:func:`save_families`), which the post-processing
+(:mod:`phaseflow_multimass.analysis`) uses to tell main-sequence TDEs from
+compact-object events. Runs made before 2026-11-26 have no such file; there,
+white dwarfs had ``beta = 1`` and the post-processing falls back on the rule
+``beta < 0.5`` = MS TDE family.
 """
 
 from dataclasses import dataclass, field, replace
@@ -39,6 +43,10 @@ from .tidal import capture_radius_pc, eta_ryu2020
 
 #: Kinds of object a family can contain.
 MAIN_SEQUENCE, WHITE_DWARF, COMPACT_REMNANT = "MS", "WD", "NS/BH"
+
+#: Remnant mass [Msun] above which a compact remnant counts as a black hole
+#: rather than a neutron star (also used by the post-processing).
+M_BH_REMNANT_MIN = 3.0
 
 #: Remnant mass [Msun] that separates "low-mass" remnants (neutron stars and
 #: light black holes) from "heavy" stellar black holes, used for the retention
@@ -138,9 +146,60 @@ def initial_mass_bins(nbins=100, mmin=0.07, mmax=150.0):
     return np.sqrt(edges[:-1] * edges[1:])
 
 
+def required_mass_edges(mbreak, mmin, mmax, m_wd_max=M_WD_MAX):
+    """Initial masses that must be bin edges so that no bin mixes kinds of object.
+
+    * ``mbreak``: main-sequence stars below, evolved objects above;
+    * ``m_wd_max`` (8.7 Msun by default), if ``mbreak < m_wd_max``: white
+      dwarfs below, neutron stars and black holes above.
+
+    Neutron stars and black holes are treated alike (direct captures), so no
+    edge is required between them. Only edges strictly inside
+    ``(mmin, mmax)`` are returned.
+    """
+    req = [mbreak]
+    if mbreak < m_wd_max:
+        req.append(m_wd_max)
+    return [float(m) for m in sorted(set(req)) if mmin < m < mmax]
+
+
+def complete_mass_edges(edges, mbreaks, m_wd_max=M_WD_MAX, rtol=1e-6):
+    """Add the required edges (:func:`required_mass_edges`) missing from ``edges``.
+
+    Parameters
+    ----------
+    edges : array_like
+        Bin edges in initial mass [Msun], strictly increasing.
+    mbreaks : float or sequence of float
+        Turn-off mass(es); give several when two populations must share the
+        same bins (``--fixed-nob-mass``).
+    rtol : float
+        An existing edge within this relative distance of a required one
+        counts as that edge.
+
+    Returns
+    -------
+    edges : ndarray
+        The completed edges.
+    added : list of float
+        The edges that were added.
+    """
+    edges = np.asarray(edges, dtype=float)
+    if edges.ndim != 1 or len(edges) < 2 or np.any(np.diff(edges) <= 0) or edges[0] <= 0:
+        raise ValueError("mass edges must be at least two positive, strictly increasing values")
+    added = []
+    for mb in np.atleast_1d(mbreaks):
+        for m in required_mass_edges(mb, edges[0], edges[-1], m_wd_max):
+            if np.all(np.abs(edges - m) > rtol * m) and all(abs(a - m) > rtol * m for a in added):
+                added.append(m)
+    if added:
+        edges = np.sort(np.concatenate([edges, added]))
+    return edges, sorted(added)
+
+
 def generate_families(imf, nbins, mbreak, ms_radius=ms_radius_powerlaw,
                       remnant_mass=None, f_bh=1.0, f_low_mass_remnant=1.0,
-                      m_wd_max=M_WD_MAX):
+                      m_wd_max=M_WD_MAX, edges=None):
     """Bin an IMF in initial mass and evolve each bin to a given age.
 
     Parameters
@@ -149,7 +208,8 @@ def generate_families(imf, nbins, mbreak, ms_radius=ms_radius_powerlaw,
         Initial mass function. The bins span ``[imf.mmin, imf.mmax]``.
     nbins : int
         Number of logarithmically spaced bins, i.e. of families. The original
-        code took ``nbins + 1`` edges as its argument.
+        code took ``nbins + 1`` edges as its argument. Ignored if ``edges``
+        is given.
     mbreak : float
         Main-sequence turn-off mass [Msun]. Stars with ``m > mbreak`` have
         already evolved off the main sequence.
@@ -165,7 +225,15 @@ def generate_families(imf, nbins, mbreak, ms_radius=ms_radius_powerlaw,
         Fraction of light remnants (neutron stars and black holes below
         10 Msun) that stay in the system.
     m_wd_max : float
-        Largest initial mass that forms a white dwarf.
+        Largest initial mass that forms a white dwarf (8.7 Msun by default).
+        Must be below 9 Msun, where the WD initial-final mass relation ends.
+    edges : array_like, optional
+        Bin edges in initial mass [Msun], instead of ``nbins`` log bins. They
+        must lie within ``[imf.mmin, imf.mmax]``. Each bin is classified by its
+        centre ``sqrt(a b)``, so an edge must sit at every change of kind:
+        at ``mbreak`` and, if ``mbreak < m_wd_max``, at ``m_wd_max``. Use
+        :func:`complete_mass_edges` to add them; here a bin that mixes kinds
+        raises a ValueError.
 
     Returns
     -------
@@ -176,8 +244,25 @@ def generate_families(imf, nbins, mbreak, ms_radius=ms_radius_powerlaw,
     if remnant_mass is None:
         remnant_mass = RemnantMassTable("delayed")
 
-    edges = np.logspace(np.log10(imf.mmin), np.log10(imf.mmax), nbins + 1)
-    m_ini = initial_mass_bins(nbins, imf.mmin, imf.mmax)   # logarithmic bin centres
+    if not 0 < m_wd_max < 9.0:
+        raise ValueError(f"m_wd_max = {m_wd_max} must be below 9 Msun, where wd_mass is defined")
+    if edges is None:
+        edges = np.logspace(np.log10(imf.mmin), np.log10(imf.mmax), nbins + 1)
+    else:
+        edges = np.asarray(edges, dtype=float)
+        if np.any(np.diff(edges) <= 0):
+            raise ValueError("mass edges must be strictly increasing")
+        tol = 1e-12
+        if edges[0] < imf.mmin * (1 - tol) or edges[-1] > imf.mmax * (1 + tol):
+            raise ValueError(f"mass edges [{edges[0]}, {edges[-1]}] outside the IMF range "
+                             f"[{imf.mmin}, {imf.mmax}]")
+        missing = [m for m in required_mass_edges(mbreak, edges[0], edges[-1], m_wd_max)
+                   if np.all(np.abs(edges - m) > 1e-6 * m)]
+        if missing:
+            raise ValueError("these initial masses must be bin edges (changes of kind of "
+                             "object): " + ", ".join("%.6g" % m for m in missing)
+                             + "; see complete_mass_edges")
+    m_ini = np.sqrt(edges[:-1] * edges[1:])                # logarithmic bin centres
     number = imf.number_between(edges[:-1], edges[1:])
 
     ms = m_ini <= mbreak
@@ -202,7 +287,7 @@ def generate_families(imf, nbins, mbreak, ms_radius=ms_radius_powerlaw,
     radius[wd] = wd_radius(mass[wd])
     kind[wd] = WHITE_DWARF
     mcapt[wd] = 0.3
-    rexp[wd] = 1.0
+    rexp[wd] = 1.0 / 3.0          # tidal disruption: r_t ∝ M_bh^(1/3)
 
     # neutron stars and black holes: direct captures
     mass[rem] = remnant_mass(m_ini[rem])
@@ -265,3 +350,31 @@ def assign_capture_radii(families, mbh, n_rg=4.0, use_eta_ryu=False, eta_wd=None
     rexp[direct] = 1.0
     return replace(families, capture_radius_pc=rt, capture_mass_fraction=mcapt,
                    capture_radius_exponent=rexp)
+
+
+def save_families(fname, families, fractions, header_lines=()):
+    """Write a table of the mass families, for the post-processing.
+
+    One row per family, in the order of the ``.ini`` sections, with columns
+    ``i m_lo m_hi m_ini Mstar kind number mass_frac r_capt_pc capt_exp capt_frac``:
+    the bin edges and centre in initial mass [Msun], the evolved mass, the
+    kind (``MS``, ``WD``, ``NS``, ``BH``), the relative number of objects, the
+    mass fraction, and the capture parameters. Lines starting with ``#`` hold
+    ``header_lines`` (e.g. the settings used); a line ``fileOut = <prefix>``
+    there links the file to the Phaseflow run, so that the post-processing
+    finds it next to the run's log. Read it back with
+    :func:`phaseflow_multimass.outputs.read_mass_families`.
+    """
+    f = families
+    kind = np.where(f.kind == COMPACT_REMNANT,
+                    np.where(f.mass > M_BH_REMNANT_MIN, "BH", "NS"), f.kind)
+    rc = f.capture_radius_pc if f.capture_radius_pc is not None else np.full(len(f), np.nan)
+    with open(fname, "w") as out:
+        for line in header_lines:
+            out.write("# %s\n" % line)
+        out.write("i m_lo m_hi m_ini Mstar kind number mass_frac r_capt_pc capt_exp capt_frac\n")
+        for i in range(len(f)):
+            out.write("%d %.10g %.10g %.10g %.10g %s %.10e %.10e %.10e %.10f %.4f\n"
+                      % (i, f.m_edges[i], f.m_edges[i + 1], f.m_initial[i], f.mass[i], kind[i],
+                         f.number[i], fractions[i], rc[i], f.capture_radius_exponent[i],
+                         f.capture_mass_fraction[i]))

@@ -17,7 +17,8 @@ def _loglog(ax, xlabel, ylabel):
 
 
 def plot_ic_diagnostics(fam, imf, mbh, r, m_enc, ms_radius=ms_radius_powerlaw,
-                        remnant_mass=None, use_eta_ryu=False, n_rg=4.0, mbreak=None):
+                        remnant_mass=None, use_eta_ryu=False, n_rg=4.0, mbreak=None,
+                        m_wd_max=M_WD_MAX):
     """Make the diagnostic figures of a set of initial conditions.
 
     Parameters
@@ -36,6 +37,8 @@ def plot_ic_diagnostics(fam, imf, mbh, r, m_enc, ms_radius=ms_radius_powerlaw,
         The capture-radius options used to build ``fam``.
     mbreak : float, optional
         Turn-off mass, marked on the plots.
+    m_wd_max : float
+        Largest initial mass that forms a white dwarf.
 
     Returns
     -------
@@ -45,7 +48,7 @@ def plot_ic_diagnostics(fam, imf, mbh, r, m_enc, ms_radius=ms_radius_powerlaw,
     """
     figs = {}
     mplot = np.logspace(np.log10(imf.mmin), np.log10(imf.mmax), 500)
-    wd_range = (mplot >= 0.87) & (mplot < M_WD_MAX)
+    wd_range = (mplot >= 0.87) & (mplot < m_wd_max)
     edges, mcen = fam.m_edges, fam.m_initial
     width = np.diff(edges)
 
@@ -79,11 +82,11 @@ def plot_ic_diagnostics(fam, imf, mbh, r, m_enc, ms_radius=ms_radius_powerlaw,
     ax.plot(mcen, mcen, "-", c="k", alpha=0.4, label="no evolution")
     ax.plot(mplot[wd_range], wd_mass(mplot[wd_range]), "--", label="WD mass")
     if remnant_mass is not None:
-        sel = mplot > M_WD_MAX
+        sel = mplot > m_wd_max
         ax.plot(mplot[sel], remnant_mass(mplot[sel]), "-.", label="NS/BH remnant mass")
     if mbreak is not None:
         ax.axvline(mbreak, c="k", ls=":", label="turn-off mass")
-    ax.axvline(M_WD_MAX, c="r", ls=":", label="WD / NS-BH boundary")
+    ax.axvline(m_wd_max, c="r", ls=":", label="WD / NS-BH boundary")
     _loglog(ax, "initial mass [Msun]", "evolved mass [Msun]")
     ax.legend()
     figs["evolved_mass"] = fig

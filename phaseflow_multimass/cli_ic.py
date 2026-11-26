@@ -5,7 +5,8 @@ Run ``phaseflow-multimass-ic --help`` (or ``python -m phaseflow_multimass.cli_ic
 What it does
 ------------
 1. Builds the IMF (Kroupa, or a top-heavy variant) and splits it into
-   ``--nbins`` logarithmic bins in initial mass.
+   ``--nbins`` logarithmic bins in initial mass, or into the bins given by
+   ``--mass-edges`` (with edges added where the kind of object changes).
 2. Evolves every bin to the age at which the turn-off mass is ``--mBreak``,
    turning stars into white dwarfs, neutron stars or black holes, and sets the
    tidal or direct-capture radius of each family around a BH of mass
@@ -24,9 +25,11 @@ What it does
      Each family section then contains ``density=Dehnen``, the parameters, and
      ``mass=`` (its share of M). No ``encmass`` files are written. When agama
      is installed, the name and parameters are checked before writing.
-4. Writes ``<ini>_standard.ini`` for the multi-mass run and, unless
-   ``--no-single-mass`` is given, ``<ini>_singleM1.00R1.00.ini``: a run where
-   every star has 1 Msun and 1 Rsun, for comparison.
+4. Writes ``<ini>_standard.ini`` for the multi-mass run and, if
+   ``--single-mass`` is given, ``<ini>_singleM1.00R1.00.ini``: a run where
+   every star has 1 Msun and 1 Rsun, for comparison. It also writes
+   ``<ini>_standard_families.dat``, a table of the families (bin edges,
+   masses, kinds, fractions) for the post-processing.
 
 Run Phaseflow on the result with, for example::
 
@@ -41,7 +44,8 @@ import numpy as np
 
 from .imf import BrokenPowerLawIMF
 from .inifile import PhaseflowSettings, density_spec, write_phaseflow_section, write_species
-from .populations import assign_capture_radii, generate_families
+from .populations import (assign_capture_radii, complete_mass_edges, generate_families,
+                          save_families)
 from .profiles import (agama_density_function, analytic_density, enclosed_mass,
                        load_mass_profile, milky_way_density, parse_density_params,
                        save_mass_profile, split_mass_profile)
@@ -64,9 +68,23 @@ def build_parser():
                    help="use the Ryu et al. (2020) form factor eta(m, M_bh) in the tidal radius")
 
     g = p.add_argument_group("stellar population")
-    g.add_argument("--nbins", type=int, default=100, help="number of mass families (IMF bins)")
+    g.add_argument("--nbins", type=int, default=100,
+                   help="number of logarithmic mass bins (families) between --mMin and --mMax; "
+                        "each bin takes the kind of object of its centre, so a transition "
+                        "(--mBreak, --m-wd-max) is resolved to within one bin")
     g.add_argument("--mMin", type=float, default=0.07, help="minimum IMF mass [Msun]")
     g.add_argument("--mMax", type=float, default=150.0, help="maximum IMF mass [Msun]")
+    g.add_argument("--mass-edges", dest="mass_edges", type=float, nargs="+", default=None,
+                   metavar="M",
+                   help="bin edges in initial mass [Msun], instead of --nbins log bins between "
+                        "--mMin and --mMax (the first and last edge set the IMF range). An edge "
+                        "is required wherever the kind of object changes: at --mBreak, and at "
+                        "--m-wd-max (WD/NS) if --mBreak is below it; missing ones are added, "
+                        "with a warning (edges are added only in this mode, never to the "
+                        "--nbins log bins)")
+    g.add_argument("--m-wd-max", dest="m_wd_max", type=float, default=8.7,
+                   help="largest initial mass [Msun] that forms a white dwarf; heavier stars "
+                        "become neutron stars or black holes (must be below 9)")
     g.add_argument("--mBreak", type=float, default=1.25,
                    help="main-sequence turn-off mass [Msun]; sets the age of the population")
     g.add_argument("--top-heavy", dest="top_heavy", type=float, default=None, metavar="SLOPE",
@@ -82,15 +100,21 @@ def build_parser():
     g.add_argument("--madau-mf", "--madau_mf", dest="madau_mf", action="store_true",
                    help="use P. Madau's remnant mass prescription instead of the table")
     g.add_argument("--bh-fraction", dest="f_bh", type=float, default=1.0,
-                   help="retained fraction of BHs with remnant mass >= 10 Msun")
+                   help="fraction of black holes with remnant mass >= 10 Msun that stay in the "
+                        "system (the rest are assumed lost, e.g. to natal kicks); scales the "
+                        "number of objects of those families")
     g.add_argument("--low-mass-remn-fraction", dest="f_low_mass_remnant", type=float,
-                   default=1.0, help="retained fraction of NSs/BHs with remnant mass < 10 Msun")
+                   default=1.0,
+                   help="same as --bh-fraction, for neutron stars and black holes with remnant "
+                        "mass < 10 Msun (which receive larger kicks)")
     g.add_argument("--fixed-nob-mass", dest="reference_mbreak", type=float, default=None,
                    metavar="MBREAK_REF",
-                   help="normalise the total mass so that the population has the same number "
-                        "of objects as one with turn-off mass MBREAK_REF (so models of "
-                        "different age can be compared); by default the total mass is that "
-                        "of the profile")
+                   help="normalise the families to a reference population with turn-off mass "
+                        "MBREAK_REF (same IMF and bins) instead of to the profile mass: the "
+                        "profile mass then corresponds to the reference population, and an older "
+                        "population (smaller --mBreak) has the same number of objects but less "
+                        "mass, because of stellar mass loss. Used to compare ages in "
+                        "Bortolas (2022). By default the families add up to the profile mass")
 
     g = p.add_argument_group(
         "density profile",
@@ -109,8 +133,10 @@ def build_parser():
     g.add_argument("--total-mass", type=float, default=None,
                    help="total stellar mass [Msun] of the analytic profile")
     g.add_argument("--milky-way", action="store_true",
-                   help="ignore --density and build a Milky Way Sersic bulge + NSC profile "
-                        "(requires agama); it is saved to encmass_total.ic")
+                   help="ignore --density and build the Milky Way Sersic bulge + NSC profile of "
+                        "Bortolas (2022) (requires agama); it is saved to encmass_total.ic. "
+                        "Same as running 'phaseflow-mass-profile milky-way' first (identical "
+                        "with the default --mbhMass, --nrg and --gridSizeDF)")
     g.add_argument("--nsc-sersic", "--compact-nsc", dest="nsc_sersic", type=float, default=None,
                    help="Sersic index of the Milky Way NSC (default 2)")
 
@@ -121,6 +147,12 @@ def build_parser():
                    help="Phaseflow accuracy parameter (sets how well energy is conserved)")
     g.add_argument("--gridSizeDF", type=int, default=400,
                    help="number of grid points of the distribution function in energy")
+    g.add_argument("--coulomb-log", dest="coulomb_log", type=float, default=None,
+                   metavar="LNLAMBDA",
+                   help="Coulomb logarithm written to the .ini files (both runs). By default it "
+                        "is ln(0.4 M_bh / <m>), appropriate inside the influence radius of a "
+                        "dominant massive BH; for star clusters where the BH is not dominant "
+                        "use e.g. ln(gamma N) with gamma ~ 0.02 for a multi-mass population")
     g.add_argument("--l0", type=float, default=1.0, help="code length unit [pc] (G = 1)")
     g.add_argument("--m0", type=float, default=1.0, help="code mass unit [Msun] (G = 1)")
 
@@ -129,8 +161,9 @@ def build_parser():
                    help="prefix of the .ini files")
     g.add_argument("-o", dest="out_file", default="output",
                    help="prefix of the Phaseflow output files")
-    g.add_argument("--no-single-mass", action="store_true",
-                   help="do not write the single-mass (1 Msun, 1 Rsun) comparison run")
+    g.add_argument("--single-mass", action="store_true",
+                   help="also write a single-mass comparison run (every star 1 Msun, 1 Rsun)")
+    g.add_argument("--no-single-mass", action="store_true", help=argparse.SUPPRESS)  # old default
     g.add_argument("--no-output", action="store_true", help="do not write any file")
     g.add_argument("--make-plot", action="store_true",
                    help="save diagnostic plots of the initial conditions as ic_*.png")
@@ -204,19 +237,38 @@ def main(argv=None):
     spec, analytic = _density_mode(parser, args, units)
 
     # --- population ---------------------------------------------------------
+    if not 0 < args.m_wd_max < 9.0:
+        parser.error("--m-wd-max must be below 9 Msun (end of the WD initial-final mass relation)")
+    ms_radius = BressanRadius(args.bressan_dir) if args.bressan_dir else ms_radius_powerlaw
+    remnant = remnant_mass_madau if args.madau_mf else RemnantMassTable(args.remnant_table)
+    edges, added_edges = None, []
+    if args.mass_edges is not None:
+        mbreaks = [args.mBreak] + ([args.reference_mbreak] if args.reference_mbreak else [])
+        try:
+            edges, added_edges = complete_mass_edges(args.mass_edges, mbreaks, args.m_wd_max)
+        except ValueError as exc:
+            parser.error(f"--mass-edges: {exc}")
+        args.mMin, args.mMax = float(edges[0]), float(edges[-1])
+        print("     . mass bins from --mass-edges (--nbins ignored); IMF range [%g, %g]"
+              % (args.mMin, args.mMax))
+        if added_edges:
+            print("     . WARNING: --mass-edges lacked edges where the kind of object changes "
+                  "(MS/remnant at mBreak, WD/NS at --m-wd-max); added: "
+                  + ", ".join("%.6g" % m for m in added_edges))
+        print("     . mass edges: " + " ".join("%.6g" % m for m in edges))
+
     if args.top_heavy is not None:
         imf = BrokenPowerLawIMF.top_heavy(args.top_heavy, args.top_heavy_mass_change,
                                           args.mMin, args.mMax)
     else:
         imf = BrokenPowerLawIMF.kroupa(args.mMin, args.mMax)
     print(f"     . IMF: {imf}")
-    ms_radius = BressanRadius(args.bressan_dir) if args.bressan_dir else ms_radius_powerlaw
-    remnant = remnant_mass_madau if args.madau_mf else RemnantMassTable(args.remnant_table)
 
     def make(mbreak):
         return generate_families(imf, args.nbins, mbreak, ms_radius=ms_radius,
                                  remnant_mass=remnant, f_bh=args.f_bh,
-                                 f_low_mass_remnant=args.f_low_mass_remnant)
+                                 f_low_mass_remnant=args.f_low_mass_remnant,
+                                 m_wd_max=args.m_wd_max, edges=edges)
 
     mbh = args.mbhMass
     fam = assign_capture_radii(make(args.mBreak), mbh, n_rg=args.nrg, use_eta_ryu=args.eta_ryu)
@@ -225,6 +277,10 @@ def main(argv=None):
     if reference is not None:
         print("     . mass adjusted to %.2f%% of the profile mass" % (100 * fractions.sum()))
     coulomb_log = fam.coulomb_logarithm(mbh)
+    coulomb_log_single = float(np.log(0.4 * mbh / 1.0))     # single-mass run, m = 1 Msun
+    if args.coulomb_log is not None:
+        print("     . coulomb logarithm set by --coulomb-log (default would be %f)" % coulomb_log)
+        coulomb_log = coulomb_log_single = args.coulomb_log
     print("     . mean mass = %f Msun" % fam.mean_mass)
     print("     . coulomb logarithm = %f" % coulomb_log)
     _print_families(fam, fractions)
@@ -280,7 +336,24 @@ def main(argv=None):
             file_out=args.out_file + tag + "_", **common))
         print(f"  > Wrote {ini} ({what})")
 
-        if not args.no_single_mass:
+        fam_file = args.ini_file + tag + "_families.dat"
+        save_families(fam_file, fam, fractions, header_lines=[
+            "mass families of " + ini + " (one row per .ini section, same order)",
+            "fileOut = " + args.out_file + tag + "_",
+            "written by phaseflow-multimass-ic: " + " ".join(sys.argv[1:] if argv is None
+                                                               else argv),
+            "IMF: %s" % imf,
+            "mBreak = %g Msun; m_wd_max = %g Msun; mbh = %g Msun; bins: %s" % (
+                args.mBreak, args.m_wd_max, mbh, "--mass-edges" if edges is not None
+                else "%d log bins" % args.nbins),
+            "edges added because the kind of object changes there: %s" % (
+                " ".join("%.6g" % m for m in added_edges) or "none"),
+            "m_lo, m_hi, m_ini (= sqrt(m_lo m_hi)) are initial masses; Mstar is the evolved "
+            "mass [Msun]; r_capt_pc in pc",
+        ])
+        print(f"  > Wrote {fam_file}")
+
+        if args.single_mass:
             # single-mass comparison run: m = 1 Msun, R = R_MS(1 Msun), eta = 1
             m1 = 1.0
             rt1 = tidal_radius_pc(m1, ms_radius(np.array([m1]))[0], mbh)
@@ -290,7 +363,7 @@ def main(argv=None):
                           capture_radius=[rt1 / units.length_pc], capture_exponent=[1.0 / 3.0],
                           capture_mass_fraction=[0.3], **single_density)
             write_phaseflow_section(ini, PhaseflowSettings(
-                mbh=mbh / units.mass_msun, coulomb_log=float(np.log(0.4 * mbh / m1)),
+                mbh=mbh / units.mass_msun, coulomb_log=coulomb_log_single,
                 file_out=args.out_file + tag + "_", **common))
             print(f"  > Wrote {ini}")
 
@@ -301,7 +374,7 @@ def main(argv=None):
         from .plotting import plot_ic_diagnostics
         figs = plot_ic_diagnostics(fam, imf, mbh, r_pc, m_enc, ms_radius=ms_radius,
                                    remnant_mass=remnant, use_eta_ryu=args.eta_ryu,
-                                   n_rg=args.nrg, mbreak=args.mBreak)
+                                   n_rg=args.nrg, mbreak=args.mBreak, m_wd_max=args.m_wd_max)
         for name, fig in figs.items():
             fig.savefig(f"ic_{name}.png", bbox_inches="tight")
         print("  > Saved plots: " + ", ".join(f"ic_{n}.png" for n in figs))

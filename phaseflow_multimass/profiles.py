@@ -9,9 +9,10 @@ file ``r  M(<r)``. A multi-mass model is built in two steps:
    (:func:`split_mass_profile`). This makes the initial conditions unsegregated.
 
 Two analytic models are available. :func:`milky_way_density` gives a Sersic
-bulge plus a Sersic nuclear star cluster and needs ``agama``.
-:func:`plummer_cusp_density` gives a Plummer cluster with a central cusp
-around an intermediate-mass black hole.
+bulge plus a Sersic nuclear star cluster and needs ``agama``; it is the
+model of Bortolas (2022, arXiv:2201.08397). :func:`plummer_cusp_density`
+gives a Plummer cluster with a central cusp around an intermediate-mass
+black hole, as in Tang et al. (2023, arXiv:2312.11887).
 """
 
 import numpy as np
@@ -147,7 +148,7 @@ def milky_way_density(nsc_sersic_index=None, bulge=None, nsc=None, include_bulge
     ----------
     nsc_sersic_index : float, optional
         Replaces the NSC Sersic index (the ``--compact-nsc`` option of the
-        original script). The paper used n = 2, 3 and 5.
+        original script). Bortolas (2022) used n = 2, 3 and 5.
     bulge, nsc : dict, optional
         Replace any of the default parameters (``mass``, ``scaleRadius``,
         ``sersicIndex``).

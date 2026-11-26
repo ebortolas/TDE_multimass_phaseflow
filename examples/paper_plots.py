@@ -1,4 +1,4 @@
-"""Paper-style figures from a grid of Phaseflow runs.
+"""Figures of Bortolas (2022, MNRAS, arXiv:2201.08397) from a grid of Phaseflow runs.
 
 This ports the main cells of the original ``paper_plots.ipynb`` to the
 ``phaseflow_multimass`` API. It expects the directory layout of the paper runs::
@@ -26,11 +26,13 @@ IMFS = {"alpha15": ("C1", r"$\alpha=1.5$"), "alpha17": ("C2", r"$\alpha=1.7$"),
         "alpha19": ("C3", r"$\alpha=1.9$"), "kroupa": ("C0", "Kroupa")}
 
 
-def rate_curve(pattern, multimass=True, nbins=100, t0_gyr=pm.T0_GYR):
+def rate_curve(pattern, multimass=True, nbins=100, t0_gyr=pm.T0_GYR, lifetimes="powerlaw"):
     """TDE history of one run.
 
     For multi-mass runs the main-sequence lifetime corrections are switched
     on (``masstimecorrection`` and ``earlymasstimecorrection``), as in the paper.
+    The paper used the ``m^-2.5`` lifetimes (``lifetimes="powerlaw"``), so that
+    is the default here; pass ``lifetimes="fit"`` for the package default.
 
     Returns
     -------
@@ -39,9 +41,11 @@ def rate_curve(pattern, multimass=True, nbins=100, t0_gyr=pm.T0_GYR):
     kw = {}
     if multimass:
         kw = dict(masstimecorrection=True, earlymasstimecorrection=pm.initial_mass_bins(nbins))
+    # the paper runs predate the families file: classify by captureRadiusScalingExp
+    kw["families"] = None
     run = pm.find_snapshots(pattern)
-    t, events = pm.get_total_event_rate(
-        run.logname, run.family_list, t_to_m=lambda tc: pm.analysis.default_t_to_m(tc, t0_gyr), **kw)
+    t2m = lambda tc: pm.analysis.default_t_to_m(tc, t0_gyr, prescription=lifetimes)
+    t, events = pm.get_total_event_rate(run.logname, run.family_list, t_to_m=t2m, **kw)
     t_gyr, rate = pm.get_noncumul_rate(t * t0_gyr, events)
     return t_gyr, rate, events
 

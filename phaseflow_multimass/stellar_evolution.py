@@ -9,7 +9,9 @@ Contents
 * white-dwarf (WD) masses and radii: :func:`wd_mass` and :func:`wd_radius`;
 * neutron-star / black-hole remnant masses: :class:`RemnantMassTable` and
   :func:`remnant_mass_madau`;
-* MS lifetime and turn-off mass: :func:`ms_lifetime_gyr` and :func:`turnoff_mass`.
+* stellar lifetime and turn-off mass: :func:`ms_lifetime_gyr` and :func:`turnoff_mass`,
+  with a fit to Raiteri et al. (1996) and PARSEC lifetimes by default, or the
+  ``m^-2.5`` power law of Bortolas (2022).
 """
 
 import glob
@@ -32,20 +34,104 @@ _DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 # ============================================================================ #
 # Main-sequence lifetime
 # ============================================================================ #
-def ms_lifetime_gyr(m):
-    """Main-sequence lifetime ``t_MS = 10 Gyr * m^-2.5``."""
-    return 10.0 * np.asarray(m, dtype=float) ** -2.5
+#: Available stellar-lifetime prescriptions; the first is the default.
+LIFETIME_PRESCRIPTIONS = ("fit", "powerlaw")
+
+#: Coefficients of the default lifetime fit (see :func:`ms_lifetime_gyr`):
+#: ``t = T_INF + 10**(a0 + a1 x + a2 x**2)`` Gyr with ``x = log10(m / Msun)``.
+LIFETIME_FIT_COEFFS = (0.99338, -3.26633, 0.62009)
+#: Asymptotic lifetime of the most massive stars [Gyr] in the default fit.
+LIFETIME_FIT_TINF_GYR = 2.3005e-3
 
 
-def turnoff_mass(t_gyr):
-    """Main-sequence turn-off mass at age ``t_gyr``; the inverse of :func:`ms_lifetime_gyr`.
+def _check_prescription(prescription):
+    if prescription not in LIFETIME_PRESCRIPTIONS:
+        raise ValueError(f"prescription must be one of {LIFETIME_PRESCRIPTIONS}, "
+                         f"not {prescription!r}")
+
+
+def ms_lifetime_gyr(m, prescription="fit"):
+    """Stellar lifetime [Gyr] of a star of initial mass ``m`` [Msun].
+
+    This is the time after which the star leaves the main sequence and turns
+    into a remnant.
+
+    Parameters
+    ----------
+    m : array_like
+        Initial mass [Msun].
+    prescription : {"fit", "powerlaw"}
+        * ``"fit"`` (default): ``t = t_inf + 10**(a0 + a1 x + a2 x²)`` Gyr,
+          ``x = log10(m)``, with ``a0 = 0.99338``, ``a1 = -3.26633``,
+          ``a2 = 0.62009`` and ``t_inf = 2.30 Myr``
+          (:data:`LIFETIME_FIT_COEFFS`, :data:`LIFETIME_FIT_TINF_GYR`).
+          It is a least-squares fit in ``log t`` to two sets of solar-metallicity
+          (Z = 0.02) lifetimes:
+
+          - 0.6-2 Msun: the fit of Raiteri, Villata & Navarro (1996, A&A 315,
+            105, eq. 3) to the Padova tracks (combined H and He burning time);
+          - 2-150 Msun: the PARSEC tracks (Bressan et al. 2012) as tabulated
+            in SEVN (Iorio et al. 2023, ``SEVNtracks_parsec_ov05_AGB``,
+            Z = 0.02), time at which the remnant forms.
+
+          The quadratic term reproduces the flattening of the lifetime of
+          massive stars and ``t_inf`` their minimum lifetime of ~3 Myr, which
+          a single power law cannot describe. The fit matches the data within
+          10% below 2 Msun and above 8 Msun, and within 20% in between: around
+          2 Msun the PARSEC lifetimes (with convective overshooting) are ~20%
+          longer than Raiteri's, and the fit lies between them. Lifetimes at
+          Z = 0.002 differ from the fit by up to ~25%. It is meant for
+          0.6-150 Msun; below 0.6 Msun it is an extrapolation (lifetimes much
+          longer than a Hubble time).
+        * ``"powerlaw"``: ``t = 10 Gyr * m^-2.5``. This is the prescription of
+          the original code, used in Bortolas (2022, MNRAS,
+          doi:10.1093/mnras/stac262). It is accurate to a few % above ~5 Gyr
+          (m <~ 1.3 Msun), overestimates the turn-off mass by 15-25% between
+          ~30 Myr and ~3 Gyr, and fails for massive stars (it gives 0.1 Myr at
+          100 Msun instead of ~3 Myr). Use it to reproduce the paper.
+    """
+    _check_prescription(prescription)
+    m = np.asarray(m, dtype=float)
+    if prescription == "powerlaw":
+        return 10.0 * m ** -2.5
+    a0, a1, a2 = LIFETIME_FIT_COEFFS
+    x = np.log10(m)
+    return LIFETIME_FIT_TINF_GYR + 10.0 ** (a0 + a1 * x + a2 * x * x)
+
+
+def turnoff_mass(t_gyr, prescription="fit"):
+    """Main-sequence turn-off mass [Msun] at age ``t_gyr``; the inverse of :func:`ms_lifetime_gyr`.
 
     The break mass ``mBreak`` used to build the initial conditions is the
-    turn-off mass at the age the stellar population is assumed to have.
-    At ``t = 0`` the turn-off mass is infinite.
+    turn-off mass at the age the stellar population is assumed to have, for
+    a population born in a single burst.
+
+    Parameters
+    ----------
+    t_gyr : array_like
+        Age of the population [Gyr].
+    prescription : {"fit", "powerlaw"}
+        Lifetime prescription, see :func:`ms_lifetime_gyr`. For ``"fit"`` the
+        quadratic in ``log m`` is inverted analytically. The default
+        ``"fit"`` differs from the ``"powerlaw"`` of Bortolas (2022).
+
+    Returns
+    -------
+    ndarray
+        Turn-off mass. It is infinite while no star has evolved yet: at
+        ``t = 0`` and, for ``"fit"``, at ages below ~2.8 Myr.
     """
-    with np.errstate(divide="ignore"):
-        return (np.asarray(t_gyr, dtype=float) / 10.0) ** (-1.0 / 2.5)
+    _check_prescription(prescription)
+    t = np.asarray(t_gyr, dtype=float)
+    if prescription == "powerlaw":
+        with np.errstate(divide="ignore"):
+            return (t / 10.0) ** (-1.0 / 2.5)
+    a0, a1, a2 = LIFETIME_FIT_COEFFS
+    with np.errstate(divide="ignore", invalid="ignore"):
+        y = np.log10(t - LIFETIME_FIT_TINF_GYR)
+        disc = a1 * a1 - 4.0 * a2 * (a0 - y)
+        x = (-a1 - np.sqrt(disc)) / (2.0 * a2)      # decreasing branch of the quadratic
+        return np.where((t > LIFETIME_FIT_TINF_GYR) & (disc >= 0), 10.0 ** x, np.inf)
 
 
 # ============================================================================ #
@@ -183,7 +269,7 @@ class RemnantMassTable:
 
 
 def remnant_mass_madau(m):
-    """Remnant mass prescription provided by P. Madau.
+    """Remnant mass prescription provided by P. Madau, used in Tang et al. (2023, arXiv:2312.11887).
 
     * ``m < 16``       : 1.4 (neutron star)
     * ``16 <= m < 27`` : ``(0.041 m^3 - 0.673 m^2 + 2.18 m + 0.361) / (0.952 m + 0.15)``

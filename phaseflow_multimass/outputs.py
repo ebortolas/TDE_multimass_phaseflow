@@ -277,3 +277,45 @@ def find_snapshots(pattern):
     time_list = np.array(sorted(times, key=float))
     family_list = np.array(sorted(fams, key=lambda s: (family_index(s), s)))
     return RunFiles(basename, logname, time_list, family_list)
+
+
+def read_mass_families(fname):
+    """Read the table of mass families written by ``phaseflow-multimass-ic``.
+
+    The file (``<ini>_standard_families.dat``) has one row per family, in the
+    order of the ``.ini`` sections, and is written by
+    :func:`phaseflow_multimass.populations.save_families`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns ``i m_lo m_hi m_ini Mstar kind number mass_frac r_capt_pc
+        capt_exp capt_frac``. ``m_lo``/``m_hi`` are the bin edges and
+        ``m_ini`` the bin centre, in initial mass [Msun]; ``kind`` is ``MS``,
+        ``WD``, ``NS`` or ``BH``. Pass ``df["m_ini"].values`` (or the file name
+        itself) as ``earlymasstimecorrection`` in the event-rate functions.
+    """
+    return pd.read_csv(fname, sep=r"\s+", comment="#")
+
+
+def find_families_file(logname):
+    """Find the families file of a run, next to its ``.log`` file.
+
+    Looks in the directory of ``logname`` for ``*_families.dat`` files written
+    by ``phaseflow-multimass-ic`` whose header line ``fileOut = <prefix>``
+    matches the log (``<prefix>.log``). Returns its path, or None if there is
+    none (e.g. runs made before 2026-11-26, or files moved elsewhere).
+    """
+    logname = os.path.abspath(logname)
+    prefix = os.path.basename(logname)
+    if prefix.endswith(".log"):
+        prefix = prefix[:-4]
+    for fname in sorted(glob.glob(os.path.join(os.path.dirname(logname), "*_families.dat"))):
+        with open(fname) as f:
+            for line in f:
+                if not line.startswith("#"):
+                    break
+                key, sep, val = line[1:].partition("=")
+                if sep and key.strip() == "fileOut" and val.strip() == prefix:
+                    return fname
+    return None
