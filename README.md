@@ -23,7 +23,8 @@ pip install -e .            # or: pip install -e ".[test]" to also get pytest
 ```
 
 Requirements: `numpy`, `scipy`, `pandas` and `matplotlib`. `agama` is needed
-only to build the Milky Way density profile. Phaseflow itself
+only to build the Milky Way density profile and to check analytic density
+profiles before they are written. Phaseflow itself
 (`phaseflow.exe`) comes with Agama.
 
 ## Workflow
@@ -32,9 +33,14 @@ only to build the Milky Way density profile. Phaseflow itself
  1. total mass profile        2. multi-mass ICs                 3. run            4. analysis
  phaseflow-mass-profile  ──▶  phaseflow-multimass-ic       ──▶  phaseflow.exe ──▶ phaseflow_multimass
   encmass_total.ic             encmass_<i>.ic, *.ini             output_*          (rates, profiles, q, ...)
+  (only if the density is
+   given as a file)
 ```
 
-### 1. Total mass profile
+### 1. Total mass profile (only for a tabulated density)
+
+Skip this step if you use an analytic profile such as Dehnen (see
+[Initial density](#initial-density-file-or-analytic-profile) below).
 
 Write the total enclosed-mass profile `r [pc]  M(<r) [Msun]` to
 `encmass_total.ic`. Any file in this format works. Two models are built in:
@@ -58,10 +64,55 @@ This writes:
 
 * `encmass_<i>.ic`: the initial profile of family *i*, the total profile scaled by
   the family's mass fraction (so the initial conditions are unsegregated);
+  only when the density is given as a file;
 * `phaseflow_standard.ini`: the multi-mass run, with output prefix `output_standard_`;
 * `phaseflow_singleM1.00R1.00.ini`: a comparison run where every star has 1 Msun
   and 1 Rsun (skip it with `--no-single-mass`);
 * `ic_*.png`: diagnostic plots, with `--make-plot`.
+
+#### Initial density: file or analytic profile
+
+`--density` says how the initial density of the stellar system is given. In
+both cases every family starts with the same profile shape, scaled by its mass
+fraction.
+
+1. **A file** with columns `r [pc]` and `M(<r) [Msun]` for the whole population
+   (default `--density encmass_total.ic`). Each family gets a scaled copy, and
+   its section in the `.ini` file reads:
+
+   ```ini
+   [0]
+   density=encmass_0.ic
+   Mstar=...
+   ```
+
+2. **The name of a density profile known to Phaseflow/Agama**: `Dehnen`,
+   `Plummer`, `Sersic`, `Spheroid`, `Nuker`, `NFW`, ... Each model takes its
+   own parameters. Pass them with `--density-params KEY=VALUE ...`, in code
+   units (pc and Msun by default) and with Agama's parameter names, and give
+   the total stellar mass with `--total-mass`:
+
+   ```bash
+   phaseflow-multimass-ic --density Dehnen --density-params gamma=1.5 scaleRadius=10 \
+       --total-mass 1e8 --mbhMass 4e6 --mBreak 2
+   ```
+
+   The parameters are written as given into every family section, followed by
+   that family's mass (its share of `--total-mass`). No `encmass_*.ic` file is
+   written:
+
+   ```ini
+   [0]
+   density=Dehnen
+   gamma=1.5
+   scaleRadius=10
+   mass=2.60640680760398e+07
+   Mstar=...
+   ```
+
+   If agama is installed, the profile name and the parameter names are checked
+   before anything is written, so a typo such as `gama=1.5` stops with an error.
+   `mass` must not be among the parameters.
 
 The Milky Way setup used in the paper builds its profile internally:
 
@@ -74,6 +125,10 @@ Main options (see `phaseflow-multimass-ic --help` for all of them):
 
 | option | meaning | default |
 |---|---|---|
+| `--density` | enclosed-mass file, or name of an analytic profile (e.g. `Dehnen`) | `encmass_total.ic` |
+| `--density-params KEY=VALUE ...` | parameters of the analytic profile (code units) | none |
+| `--total-mass` | total stellar mass of the analytic profile [Msun] | required with an analytic profile |
+| `--milky-way`, `--nsc-sersic` | build the Milky Way bulge + NSC table instead (needs agama) | off, 2 |
 | `--mbhMass` | initial BH mass [Msun] | 4e6 |
 | `--nbins` | number of mass families | 100 |
 | `--mMin`, `--mMax` | IMF mass range [Msun] | 0.07, 150 |
@@ -138,8 +193,8 @@ from a grid of runs, and can serve as a template.
 | `stellar_evolution` | MS radii (power law, Bressan tracks), WD mass and radius, NS/BH remnant masses, MS lifetime and turn-off mass |
 | `tidal` | Ryu et al. (2020) η, tidal and capture radii |
 | `populations` | `generate_families`, `assign_capture_radii`, `MassFamilies` |
-| `profiles` | Milky Way and Plummer+cusp models, enclosed-mass tables, Stone et al. (2018) reference profile |
-| `inifile` | Phaseflow `.ini` writers |
+| `profiles` | Milky Way and Plummer+cusp models, enclosed-mass tables, analytic Agama profiles (`analytic_density`, `parse_density_params`), Stone et al. (2018) reference profile |
+| `inifile` | Phaseflow `.ini` writers (`write_species`, `density_spec`, `write_phaseflow_section`) |
 | `outputs` | readers for `.log` files and snapshots, `find_snapshots` |
 | `analysis` | event rates, total density and mass, diffusion coefficient, `q`, fluxes, small fitting helpers |
 | `plotting` | diagnostic plots of the initial conditions |
@@ -190,6 +245,11 @@ identical on existing runs. The deliberate differences are:
 * `--top-heavy` now requires a slope. Previously, `--top-heavy` without a
   value silently gave Kroupa.
 * `--radius-bressan` now takes the directory of the PARSEC tracks.
+* `--mass-profile` is now called `--density` (the old name still works), and
+  it also accepts an analytic profile name. The single-mass run now uses the
+  given profile file; the original always wrote `encmass_total.ic`.
+* `captureRadiusScalingExp` is written to the `.ini` files with 14 decimals
+  (`0.33333333333333`) instead of 5 (`0.33333`).
 
 Not ported: the `--fixed-luminosity` and `--fixed-nobj-tot` options of the
 older script (the first was broken, the second only printed a number), and the

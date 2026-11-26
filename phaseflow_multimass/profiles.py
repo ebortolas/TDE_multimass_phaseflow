@@ -81,6 +81,52 @@ def split_mass_profile(r, mass, fractions, prefix="encmass_", suffix=".ic"):
 
 
 # ============================================================================ #
+# Analytic profiles known to Agama/Phaseflow
+# ============================================================================ #
+
+def parse_density_params(tokens):
+    """Turn ``["gamma=1.5", "scaleRadius=10"]`` into ``{"gamma": "1.5", "scaleRadius": "10"}``.
+
+    Values stay strings, so they are written to the ``.ini`` file exactly as given.
+    """
+    params = {}
+    for tok in tokens:
+        key, sep, val = tok.partition("=")
+        if not sep or not key or not val:
+            raise ValueError(f"Density parameter {tok!r} is not of the form KEY=VALUE")
+        params[key.strip()] = val.strip()
+    return params
+
+
+def analytic_density(name, mass, params):
+    """Return the ``agama.Density`` of an analytic profile, checking name and parameters.
+
+    Parameters
+    ----------
+    name : str
+        Agama density type, e.g. ``"Dehnen"``, ``"Plummer"``, ``"Sersic"``,
+        ``"Spheroid"``, ``"Nuker"``.
+    mass : float
+        Total mass (code units).
+    params : dict
+        Other parameters (code units), e.g. ``{"gamma": "1.5", "scaleRadius": "10"}``.
+
+    Raises
+    ------
+    ImportError
+        If agama is not installed.
+    ValueError
+        If Agama does not accept the profile name or one of the parameters.
+    """
+    import agama
+
+    try:
+        return agama.Density(type=name, mass=mass, **params)
+    except Exception as exc:   # agama raises a generic RuntimeError
+        raise ValueError(f"Agama rejected density={name} with {params}: {exc}") from None
+
+
+# ============================================================================ #
 # Milky Way: Sersic bulge + Sersic nuclear star cluster
 # ============================================================================ #
 

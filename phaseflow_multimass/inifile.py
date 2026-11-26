@@ -7,7 +7,7 @@ family and one ``[PhaseFlow]`` section with the global parameters::
     density=encmass_0.ic
     Mstar=0.08803813232474
     captureRadius=9.44233370000513e-08
-    captureRadiusScalingExp=0.33333
+    captureRadiusScalingExp=0.33333333333333
     captureMassFraction=3.00000000000000e-01
 
     [1]
@@ -17,8 +17,9 @@ family and one ``[PhaseFlow]`` section with the global parameters::
     initBH=true
     ...
 
-The number formats are the same as in the original scripts, so the output
-files are identical byte for byte.
+The number formats are the same as in the original scripts, except
+``captureRadiusScalingExp``: it is now written with 14 decimals
+(``0.33333333333333``) instead of 5 (``0.33333``).
 """
 
 from dataclasses import dataclass
@@ -59,6 +60,28 @@ class PhaseflowSettings:
     time_out: float
     file_out: str
     rmax: float = None
+
+
+def density_spec(name, params):
+    """Build the analytic-density lines of a family section.
+
+    Parameters
+    ----------
+    name : str
+        Name of a density profile known to Agama/Phaseflow, e.g. ``"Dehnen"``.
+    params : dict
+        Parameters of the profile, e.g. ``{"gamma": "1.5", "scaleRadius": "10"}``,
+        in code units. They are written verbatim, in order. ``mass`` must not
+        be among them: :func:`write_species` writes each family's mass.
+
+    Returns
+    -------
+    str
+        E.g. ``"density=Dehnen\\ngamma=1.5\\nscaleRadius=10\\n"``.
+    """
+    if any(k.lower() == "mass" for k in params):
+        raise ValueError("'mass' is set per family; give the total mass separately")
+    return "density=%s\n" % name + "".join("%s=%s\n" % (k, v) for k, v in params.items())
 
 
 def write_species(fname, mstar, capture_radius, capture_exponent, capture_mass_fraction,
@@ -116,7 +139,7 @@ def write_species(fname, mstar, capture_radius, capture_exponent, capture_mass_f
                 out.write("sourceRate=%.14e\n" % source_rate[i])
                 out.write("sourceRadius=%.14e\n" % source_radius[i])
             out.write("captureRadius=%.14e\n" % capture_radius[i])
-            out.write("captureRadiusScalingExp=%.5f\n" % capture_exponent[i])
+            out.write("captureRadiusScalingExp=%.14f\n" % capture_exponent[i])
             out.write("captureMassFraction=%.14e\n\n" % capture_mass_fraction[i])
 
 

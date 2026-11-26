@@ -123,3 +123,40 @@ def test_cli_end_to_end(tmp_path, monkeypatch):
     r, mtot = np.loadtxt(tmp_path / "encmass_total.ic", unpack=True)
     msum = sum(np.loadtxt(tmp_path / f"encmass_{i}.ic")[:, 1] for i in range(20))
     np.testing.assert_allclose(msum, mtot, rtol=1e-10)
+
+
+def test_cli_analytic_density(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cli_ic.main(["--mbhMass", "1e6", "--nbins", "15", "--density", "Dehnen",
+                 "--density-params", "gamma=1.5", "scaleRadius=10", "--total-mass", "1e8"])
+    ini = (tmp_path / "phaseflow_standard.ini").read_text()
+    sections = ini.split("[PhaseFlow]")[0].split("\n\n")
+    sections = [s for s in sections if s.strip()]
+    assert len(sections) == 15
+    for s in sections:
+        assert "density=Dehnen\ngamma=1.5\nscaleRadius=10\nmass=" in s
+    masses = [float(line.split("=")[1]) for line in ini.splitlines() if line.startswith("mass=")]
+    assert sum(masses) == pytest.approx(1e8, rel=1e-12)
+    assert not list(tmp_path.glob("encmass_*.ic"))
+    single = (tmp_path / "phaseflow_singleM1.00R1.00.ini").read_text()
+    assert "density=Dehnen" in single and "mass=1.00000000000000e+08" in single
+
+
+@pytest.mark.parametrize("argv", [
+    ["--density", "Dehnen", "--density-params", "gamma=1.5"],            # no total mass
+    ["--density", "Dehnen", "--density-params", "mass=1", "--total-mass", "1"],
+    ["--density", "Dehnen", "--density-params", "gamma", "--total-mass", "1"],
+    ["--density", "missing_file.ic"],
+])
+def test_cli_density_errors(tmp_path, monkeypatch, argv):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        cli_ic.main(argv + ["--no-output"])
+
+
+def test_cli_density_rejected_by_agama(tmp_path, monkeypatch):
+    pytest.importorskip("agama")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        cli_ic.main(["--density", "Dehnen", "--density-params", "gama=1.5",
+                     "--total-mass", "1", "--no-output"])
