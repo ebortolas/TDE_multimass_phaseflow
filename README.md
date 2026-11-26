@@ -4,19 +4,20 @@ Multi-mass initial conditions and post-processing for **Phaseflow**, the
 Fokker-Planck code by Eugene Vasiliev that is part of the
 [Agama](https://github.com/GalacticDynamics-Oxford/Agama) library.
 
-Phaseflow evolves a spherical stellar system around a central massive black
-hole, including captures into the loss cone. This package sets Phaseflow up
+Phaseflow evolves a spherical stellar system, here assuming also the presence of a central massive black
+hole and including captures into the loss cone (i.e. tidal disruption events -- TDEs, and/or EMRIs). This package allows to generate the Phaseflow initialization file
 with a **realistic, evolved stellar population**. The initial mass function
-is split into many mass families, each containing main-sequence stars, white
-dwarfs, neutron stars or stellar black holes. Each family gets its own mass,
-tidal-disruption or direct-capture radius, and loss-cone parameters. The
+is split into a selected number (potentially many, 100-200) mass families, each containing main-sequence stars, white
+dwarfs, neutron stars, stellar black holes. Each family gets its own mass,
+tidal-disruption or plunge radius, and loss-cone parameters. The
 package then reads the Phaseflow outputs to compute tidal disruption event
-(TDE) and capture rates, density profiles and loss-cone quantities.
+(TDE) and capture rates, density profiles and loss-cone related quantities.
+There is the possibility to set the initial profile of the stellar system, the mass of the central MBH, the age of the stellar population and the number of stellar mass families, among the others.
 
 ## Installation
 
 ```bash
-git clone <this repository>
+git clone https://github.com/ebortolas/TDE_multimass_phaseflow.git
 cd TDE_multimass_phaseflow
 pip install -e .            # or: pip install -e ".[test]" to also get pytest
 ```
