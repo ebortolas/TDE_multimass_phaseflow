@@ -1,0 +1,125 @@
+"""Tests for the initial-condition side of the package."""
+
+import numpy as np
+import pytest
+from scipy import integrate
+
+from phaseflow_multimass import cli_ic, cli_profile
+from phaseflow_multimass.imf import BrokenPowerLawIMF
+from phaseflow_multimass.populations import (COMPACT_REMNANT, MAIN_SEQUENCE, WHITE_DWARF,
+                                             assign_capture_radii, generate_families)
+from phaseflow_multimass.stellar_evolution import (RemnantMassTable, remnant_mass_madau,
+                                                   turnoff_mass, ms_lifetime_gyr, wd_mass)
+from phaseflow_multimass.units import T0_GYR, gravitational_radius_pc
+
+
+# --- reference implementation of the original IMF (tdefuncs.py) --------------
+def _orig_normalization(alpha, mch):
+    norm = lambda a, lo, hi: (hi ** (1. - a) - lo ** (1. - a)) / (1. - a)
+    n = 0.
+    for i in range(len(alpha))[::-1]:
+        n += norm(alpha[i], mch[i], mch[i + 1])
+        if i > 0:
+            n *= mch[i] ** (alpha[i] - alpha[i - 1])
+    return 1. / n
+
+
+def _orig_mass_function(m, alpha, mch):
+    for i in range(len(alpha)):
+        if mch[i] <= m < mch[i + 1]:
+            r = m ** -alpha[i]
+            for j in range(i):
+                r *= mch[j + 1] ** (alpha[j + 1] - alpha[j])
+            return r * _orig_normalization(alpha, mch)
+    return 0.0
+
+
+@pytest.mark.parametrize("slopes,limits", [([1.3, 2.3], [0.07, 0.5, 150.]),
+                                           ([1.3, 1.7], [0.07, 1.0, 100.]),
+                                           ([0.3, 1.3, 2.3], [0.01, 0.08, 0.5, 150.]),
+                                           ([1.5, 2.5], [0.1, 1.0, 10.])])
+def test_imf_matches_original(slopes, limits):
+    imf = BrokenPowerLawIMF(slopes, limits)
+    m = np.logspace(np.log10(limits[0]), np.log10(limits[-1]) - 1e-9, 57)
+    ref = np.array([_orig_mass_function(x, slopes, limits) for x in m])
+    np.testing.assert_allclose(imf(m), ref, rtol=1e-12)
+    assert imf.number_between(imf.mmin, imf.mmax) == pytest.approx(1.0, rel=1e-12)
+    a, b = 0.3, 7.0
+    quad = integrate.quad(lambda x: _orig_mass_function(x, slopes, limits), a, b,
+                          epsrel=1e-12, epsabs=0, limit=200, points=limits[1:-1])[0]
+    assert imf.number_between(a, b) == pytest.approx(quad, rel=1e-9)
+    quad_m = integrate.quad(lambda x: x * _orig_mass_function(x, slopes, limits), a, b,
+                            epsrel=1e-12, epsabs=0, limit=200, points=limits[1:-1])[0]
+    assert imf.mass_between(a, b) == pytest.approx(quad_m, rel=1e-9)
+
+
+def test_imf_slope_one():
+    # the original normalisation divided by zero for a slope of exactly 1
+    imf = BrokenPowerLawIMF([1.0, 2.0], [0.1, 1.0, 10.])
+    assert imf.number_between(0.1, 10.) == pytest.approx(1.0)
+    quad = integrate.quad(imf, 0.2, 5.0, points=[1.0])[0]
+    assert imf.number_between(0.2, 5.0) == pytest.approx(quad, rel=1e-9)
+
+
+def test_imf_outside_range_is_zero():
+    imf = BrokenPowerLawIMF.kroupa()
+    assert imf(0.01) == 0 and imf(200.) == 0 and imf(imf.mmax) > 0
+
+
+def test_stellar_evolution_values():
+    assert wd_mass(1.0) == pytest.approx(0.0873 + 0.476)
+    assert wd_mass(0.5) == 0.5
+    assert np.isnan(wd_mass(10.0))
+    assert turnoff_mass(ms_lifetime_gyr(1.7)) == pytest.approx(1.7)
+    assert remnant_mass_madau(10.) == 1.4
+    rem = RemnantMassTable("delayed")
+    assert 1.0 < rem(10.0) < 2.5 and rem(40.0) > 5.0
+
+
+def test_time_unit():
+    assert T0_GYR == pytest.approx(14.0 / 938.356904, rel=1e-6)
+
+
+def test_families_classification_and_retention():
+    imf = BrokenPowerLawIMF.kroupa()
+    fam = generate_families(imf, 100, mbreak=1.25)
+    assert np.all(fam.kind[fam.m_initial <= 1.25] == MAIN_SEQUENCE)
+    assert np.all(fam.kind[(fam.m_initial > 1.25) & (fam.m_initial <= 8.7)] == WHITE_DWARF)
+    assert np.all(fam.kind[fam.m_initial > 8.7] == COMPACT_REMNANT)
+    assert np.sum(fam.number) == pytest.approx(1.0)
+    assert fam.mass_fractions().sum() == pytest.approx(1.0)
+
+    fam2 = generate_families(imf, 100, mbreak=1.25, f_bh=0.0, f_low_mass_remnant=0.5)
+    heavy = (fam2.kind == COMPACT_REMNANT) & (fam2.mass >= 10)
+    light = (fam2.kind == COMPACT_REMNANT) & (fam2.mass < 10)
+    assert np.all(fam2.number[heavy] == 0)
+    np.testing.assert_allclose(fam2.number[light], 0.5 * fam.number[light])
+
+
+def test_capture_radii():
+    fam = generate_families(BrokenPowerLawIMF.kroupa(), 50, mbreak=1.0)
+    mbh = 4e6
+    fam = assign_capture_radii(fam, mbh, n_rg=4.0)
+    rdir = 4.0 * gravitational_radius_pc(mbh)
+    rem = fam.kind != MAIN_SEQUENCE
+    # every WD/NS/BH is a direct capture for a 4e6 Msun BH
+    np.testing.assert_allclose(fam.capture_radius_pc[rem], rdir)
+    assert np.all(fam.capture_mass_fraction[rem] == 1.0)
+    assert np.all(fam.capture_radius_exponent[rem] == 1.0)
+    ms = ~rem
+    assert np.all(fam.capture_radius_pc[ms] > rdir)
+    np.testing.assert_allclose(fam.capture_radius_exponent[ms], 1 / 3)
+
+
+def test_cli_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cli_profile.main(["--npoints", "60", "plummer-cusp", "--mcluster", "1e6", "--mbh", "1e3"])
+    cli_ic.main(["--mbhMass", "1e3", "--nbins", "20", "--eta-ryu", "--top-heavy", "1.7"])
+    ini = (tmp_path / "phaseflow_standard.ini").read_text()
+    assert ini.count("density=encmass_") == 20
+    assert "[PhaseFlow]" in ini and "fileOut=output_standard_" in ini
+    assert (tmp_path / "phaseflow_singleM1.00R1.00.ini").exists()
+    # the family profiles add up to the total profile
+    r, mtot = np.loadtxt(tmp_path / "encmass_total.ic", unpack=True)
+    msum = sum(np.loadtxt(tmp_path / f"encmass_{i}.ic")[:, 1] for i in range(20))
+    np.testing.assert_allclose(msum, mtot, rtol=1e-10)

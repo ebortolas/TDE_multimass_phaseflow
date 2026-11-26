@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phaseflow-multimass"
+version = "0.1.0"
+description = "Multi-mass initial conditions and post-processing for the Phaseflow Fokker-Planck code (Agama)"
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [{ name = "Elisa Bortolas" }]
+dependencies = ["numpy", "scipy", "pandas", "matplotlib"]
+
+[project.optional-dependencies]
+agama = ["agama"]   # needed only for the Milky Way profile
+test = ["pytest"]
+
+[project.scripts]
+phaseflow-multimass-ic = "phaseflow_multimass.cli_ic:main"
+phaseflow-mass-profile = "phaseflow_multimass.cli_profile:main"
+
+[tool.setuptools]
+packages = ["phaseflow_multimass"]
+
+[tool.setuptools.package-data]
+phaseflow_multimass = ["data/*.dat"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
