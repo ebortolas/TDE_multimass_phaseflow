@@ -375,6 +375,7 @@ def save_families(fname, families, fractions, header_lines=()):
 
     One row per family, in the order of the ``.ini`` sections, with columns
     ``i m_lo m_hi m_ini Mstar kind number mass_frac r_capt_pc capt_exp capt_frac retained``:
+    aligned for reading (a comment line above the names gives the units):
     the bin edges and centre in initial mass [Msun], the evolved mass, the
     kind (``MS``, ``WD``, ``NS``, ``BH``), the relative number of objects, the
     mass fraction, the capture parameters, and the retained fraction of the
@@ -389,13 +390,22 @@ def save_families(fname, families, fractions, header_lines=()):
                     np.where(f.mass > M_BH_REMNANT_MIN, "BH", "NS"), f.kind)
     rc = f.capture_radius_pc if f.capture_radius_pc is not None else np.full(len(f), np.nan)
     ret = f.retained if f.retained is not None else np.ones(len(f))
+    # (name, unit, width, format): aligned columns, one family per row
+    cols = [("i", "", 3, "%d"), ("m_lo", "Msun", 9, "%.5g"), ("m_hi", "Msun", 9, "%.5g"),
+            ("m_ini", "Msun", 11, "%.7g"), ("Mstar", "Msun", 11, "%.7g"), ("kind", "", 4, "%s"),
+            ("number", "", 12, "%.5e"), ("mass_frac", "", 12, "%.5e"),
+            ("r_capt_pc", "pc", 12, "%.5e"), ("capt_exp", "", 8, "%.4f"),
+            ("capt_frac", "", 9, "%.4g"), ("retained", "", 8, "%.4g")]
+    rows = [(i, f.m_edges[i], f.m_edges[i + 1], f.m_initial[i], f.mass[i], kind[i],
+             f.number[i], fractions[i], rc[i], f.capture_radius_exponent[i],
+             f.capture_mass_fraction[i], ret[i]) for i in range(len(f))]
     with open(fname, "w") as out:
         for line in header_lines:
             out.write("# %s\n" % line)
-        out.write("i m_lo m_hi m_ini Mstar kind number mass_frac r_capt_pc capt_exp capt_frac "
-                  "retained\n")
-        for i in range(len(f)):
-            out.write("%d %.10g %.10g %.10g %.10g %s %.10e %.10e %.10e %.10f %.4f %.6g\n"
-                      % (i, f.m_edges[i], f.m_edges[i + 1], f.m_initial[i], f.mass[i], kind[i],
-                         f.number[i], fractions[i], rc[i], f.capture_radius_exponent[i],
-                         f.capture_mass_fraction[i], ret[i]))
+        # units line (a comment, skipped by the reader), then the column names
+        units = "  ".join(("[%s]" % u if u else "").rjust(w) for _, u, w, _ in cols)
+        out.write("#" + units[1:].rstrip() + "\n")
+        out.write("  ".join(n.rjust(w) for n, _, w, _ in cols) + "\n")
+        for row in rows:
+            out.write("  ".join((fmt % v).rjust(w) for v, (_, _, w, fmt) in zip(row, cols))
+                      + "\n")

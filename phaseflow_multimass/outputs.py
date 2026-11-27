@@ -326,6 +326,8 @@ def read_mass_families(fname):
     df = pd.read_csv(fname, sep=r"\s+", comment="#")
     if "retained" not in df.columns:
         df["retained"] = 1.0
+    float_cols = [c for c in df.columns if c not in ("i", "kind")]
+    df[float_cols] = df[float_cols].astype(float)
     return df
 
 

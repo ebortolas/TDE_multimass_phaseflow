@@ -256,7 +256,7 @@ def test_cli_mass_edges(tmp_path, monkeypatch):
     assert ini.count("density=Dehnen") == len(fam) == 5
     np.testing.assert_allclose(fam["m_lo"][1:], fam["m_hi"][:-1])
     assert 8.7 in list(fam["m_lo"]) and list(fam["kind"]) == ["MS", "WD", "WD", "NS", "BH"]
-    assert fam["mass_frac"].sum() == pytest.approx(1.0)
+    assert fam["mass_frac"].sum() == pytest.approx(1.0, rel=1e-5)   # 6 significant digits in the file
     # the default log binning writes the families file too
     make_initial_conditions.main(["--mbhMass", "1e6", "--nbins", "12", "--density", "Dehnen", "--density-params",
                  "gamma=1.5", "scaleRadius=10", "--total-mass", "1e8", "-i", "log"])
