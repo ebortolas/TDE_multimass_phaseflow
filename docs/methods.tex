@@ -1068,8 +1068,9 @@ _, rate_bh = pm.event_rate_vs_time(run, tde=False, capture=True,
                                    capture_ns=False, capture_bd=False)
 _, rate_ns = pm.event_rate_vs_time(run, tde=False, capture=True,
                                    capture_bh=False, capture_bd=False)
-_, rate_wd = pm.event_rate_vs_time(run, tde=False, capture=True,
-                                   capture_bh=False, capture_ns=False)
+_, rate_wd = pm.event_rate_vs_time(run, tde=False, capture=True,     # capture_bd is
+                                   capture_bh=False, capture_ns=False,  # off by default
+                                   capture_bd=True)
 t_log = log["Time"].to_numpy() * pm.T0_GYR        # code units -> Gyr
 mbh = log["Mbh"].to_numpy()
 fig, ax = plt.subplots(1, 2)
@@ -1080,7 +1081,10 @@ ax[1].semilogy(t_log * 1e3, mbh)
 \emph{How to read it} (Fig.~\ref{fig:recipe_captures}): \code{capture=True}
 counts compact objects and the three \code{capture\_*} switches choose which
 ones; \code{capture\_bd} covers the ``light'' objects, i.e.\ white dwarfs and
-main-sequence stars swallowed whole. The MBH mass is read directly from the
+main-sequence stars swallowed whole. Unlike the other two, \code{capture\_bd}
+is off by default in \code{get\_total\_event\_rate} and
+\code{event\_rate\_vs\_time} (as in the original scripts), so it must be
+switched on explicitly. The MBH mass is read directly from the
 log. In the example, captures of stellar black holes are about 2.5 times
 rarer than TDEs, but each brings $5$--$24\msun$, so they build up 98 per cent of the
 growth of the MBH, from $100$ to $\simeq7600\msun$. To check the budget,

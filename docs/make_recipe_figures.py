@@ -73,7 +73,8 @@ def main():
     _, rate_ns = pm.event_rate_vs_time(run, tde=False, capture=True,
                                        capture_bh=False, capture_bd=False, nskip=nskip)
     _, rate_wd = pm.event_rate_vs_time(run, tde=False, capture=True,
-                                       capture_bh=False, capture_ns=False, nskip=nskip)
+                                       capture_bh=False, capture_ns=False, capture_bd=True,
+                                       nskip=nskip)
     t_log = log["Time"].to_numpy() * pm.T0_GYR
     mbh = log["Mbh"].to_numpy()
 
