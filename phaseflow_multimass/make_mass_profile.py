@@ -29,7 +29,7 @@ import sys
 import numpy as np
 
 if __package__ in (None, ""):
-    # run as a script (python phaseflow_multimass/cli_profile.py): make the package importable
+    # run as a script (python phaseflow_multimass/make_mass_profile.py): make the package importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "phaseflow_multimass"
 
@@ -105,7 +105,7 @@ def main(argv=None):
     save_mass_profile(args.output, r, m, header=header)
     print(f"Wrote {args.output}: {header}; M(<{rmax:g} pc) = {m[-1]:.4e} Msun")
     cmd_file = write_command_file(os.path.splitext(args.output)[0]
-                                  + "_cmdline_arguments_cli_profile.sh",
+                                  + "_cmdline_arguments_make_mass_profile.sh",
                                   "phaseflow-mass-profile", __file__, argv)
     print(f"Wrote {cmd_file}")
     print_citation()

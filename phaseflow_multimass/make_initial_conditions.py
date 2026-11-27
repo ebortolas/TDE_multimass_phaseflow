@@ -1,6 +1,6 @@
 """Command-line tool: write multi-mass initial conditions for Phaseflow.
 
-Run ``phaseflow-multimass-ic --help`` (or ``python -m phaseflow_multimass.cli_ic --help``).
+Run ``phaseflow-multimass-ic --help`` (or ``python -m phaseflow_multimass.make_initial_conditions --help``).
 
 What it does
 ------------
@@ -46,7 +46,7 @@ import sys
 import numpy as np
 
 if __package__ in (None, ""):
-    # run as a script (python phaseflow_multimass/cli_ic.py): make the package importable
+    # run as a script (python phaseflow_multimass/make_initial_conditions.py): make the package importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "phaseflow_multimass"
 
@@ -430,7 +430,7 @@ def main(argv=None):
         ])
         print(f"  > Wrote {fam_file}")
 
-        cmd_file = write_command_file(args.ini_file + "_cmdline_arguments_cli_ic.sh",
+        cmd_file = write_command_file(args.ini_file + "_cmdline_arguments_make_initial_conditions.sh",
                                       "phaseflow-multimass-ic", __file__, argv)
         print(f"  > Wrote {cmd_file}")
 

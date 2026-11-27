@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from scipy import integrate
 
-from phaseflow_multimass import cli_ic, cli_profile
+from phaseflow_multimass import make_initial_conditions, make_mass_profile
 from phaseflow_multimass.densities import CompositeDensity, Sersic, local_density
 from phaseflow_multimass.profiles import (MW_BULGE, MW_NSC, agama_density_function,
                                           analytic_density, enclosed_mass, milky_way_density)
@@ -89,13 +89,13 @@ def test_without_agama(no_agama, tmp_path, monkeypatch):
     with pytest.raises(ImportError):                       # King needs agama
         analytic_density("King", 1.0, {"W0": "7"})
     # the CLIs work: Milky Way table, analytic profile checked locally, typo rejected
-    cli_profile.main(["-o", "prof.ic", "--npoints", "50", "milky-way"])
+    make_mass_profile.main(["-o", "prof.ic", "--npoints", "50", "milky-way"])
     assert np.loadtxt("prof.ic").shape == (50, 2)
-    cli_ic.main(["--density", "Dehnen", "--density-params", "gamma=1", "scaleRadius=2",
+    make_initial_conditions.main(["--density", "Dehnen", "--density-params", "gamma=1", "scaleRadius=2",
                  "--total-mass", "1e6", "--nbins", "10"])
     with pytest.raises(SystemExit):
-        cli_ic.main(["--density", "Dehnen", "--density-params", "gama=1",
+        make_initial_conditions.main(["--density", "Dehnen", "--density-params", "gama=1",
                      "--total-mass", "1", "--no-output"])
-    cli_ic.main(["--density", "King", "--density-params", "W0=7", "--total-mass", "1e6",
+    make_initial_conditions.main(["--density", "King", "--density-params", "W0=7", "--total-mass", "1e6",
                  "--nbins", "10", "-i", "king"])           # written unchecked, with a warning
     assert "density=King" in (tmp_path / "king_standard.ini").read_text()

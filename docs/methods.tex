@@ -634,8 +634,8 @@ Initial conditions are written by \code{phaseflow-multimass-ic}; total
 enclosed-mass tables by \code{phaseflow-mass-profile}. Without installing the
 package, both run from the repository root as
 \begin{lstlisting}
-python -m phaseflow_multimass.cli_ic ...
-python -m phaseflow_multimass.cli_profile ...
+python -m phaseflow_multimass.make_initial_conditions ...
+python -m phaseflow_multimass.make_mass_profile ...
 \end{lstlisting}
 All masses are in $\msun$, radii in pc, times in Gyr unless stated otherwise.
 
@@ -783,9 +783,9 @@ Both tools also save the command line that was used, as an executable shell
 script that changes to the directory where the command was run and repeats it
 (run \code{sh <file>} to regenerate the initial conditions):
 \begin{itemize}
-  \item \code{<ini>\_cmdline\_arguments\_cli\_ic.sh}, next to the \code{.ini}
+  \item \code{<ini>\_cmdline\_arguments\_make\_initial\_conditions.sh}, next to the \code{.ini}
         files (\code{<ini>} is the \code{-i} prefix);
-  \item \code{<profile>\_cmdline\_arguments\_cli\_profile.sh}, next to the profile
+  \item \code{<profile>\_cmdline\_arguments\_make\_mass\_profile.sh}, next to the profile
         written by \code{phaseflow-mass-profile} (\code{<profile>} is the output
         name without extension).
 \end{itemize}

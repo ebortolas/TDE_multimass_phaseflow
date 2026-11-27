@@ -11,7 +11,7 @@ dist/
 *.ini
 output_*
 ic_*.png
-*_cmdline_arguments_cli_*.sh
+*_cmdline_arguments_*.sh
 
 # LaTeX build files of docs/
 docs/*.aux

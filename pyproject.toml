@@ -22,8 +22,8 @@ agama = ["agama"]   # optional: the local models of densities.py are used withou
 test = ["pytest"]
 
 [project.scripts]
-phaseflow-multimass-ic = "phaseflow_multimass.cli_ic:main"
-phaseflow-mass-profile = "phaseflow_multimass.cli_profile:main"
+phaseflow-multimass-ic = "phaseflow_multimass.make_initial_conditions:main"
+phaseflow-mass-profile = "phaseflow_multimass.make_mass_profile:main"
 
 [tool.setuptools]
 packages = ["phaseflow_multimass"]

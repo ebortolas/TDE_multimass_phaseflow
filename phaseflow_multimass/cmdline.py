@@ -22,7 +22,7 @@ def invocation(entry_point, module_file, argv=None):
     Notes
     -----
     From the real command line: an installed console script is written by its
-    name; ``python -m`` and ``python cli_ic.py`` are both written as
+    name; ``python -m`` and ``python make_initial_conditions.py`` are both written as
     ``python <absolute path of the module>``, which works from any directory.
     When ``main(argv)`` is called from Python (tests, notebooks) the entry point
     name is used.

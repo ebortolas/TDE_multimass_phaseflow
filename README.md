@@ -94,9 +94,9 @@ directory. Without installing, the tools can be run as scripts from anywhere,
 or as modules from the repository directory:
 
 ```bash
-python phaseflow_multimass/cli_ic.py --help        # = phaseflow-multimass-ic --help
-python phaseflow_multimass/cli_profile.py --help   # = phaseflow-mass-profile --help
-python -m phaseflow_multimass.cli_ic --help        # from the repository directory
+python phaseflow_multimass/make_initial_conditions.py --help   # = phaseflow-multimass-ic --help
+python phaseflow_multimass/make_mass_profile.py --help         # = phaseflow-mass-profile --help
+python -m phaseflow_multimass.make_initial_conditions --help   # from the repository directory
 ```
 
 and the analysis can be imported in scripts or notebooks after adding the
@@ -142,8 +142,8 @@ phaseflow-mass-profile plummer-cusp --log-rho-core 5.5 --mbh 1e3
 phaseflow-mass-profile milky-way --nsc-sersic 3
 ```
 
-Next to the profile it writes `encmass_total_cmdline_arguments_cli_profile.sh`
-(output name without extension + `_cmdline_arguments_cli_profile.sh`), an
+Next to the profile it writes `encmass_total_cmdline_arguments_make_mass_profile.sh`
+(output name without extension + `_cmdline_arguments_make_mass_profile.sh`), an
 executable script that `cd`s to the directory where the command was run and
 repeats it.
 
@@ -170,8 +170,8 @@ This writes:
   the post-processing (`pm.read_mass_families`);
 * `phaseflow_singleM1.00R1.00.ini`, only with `--single-mass`: a comparison run
   where every star has 1 Msun and 1 Rsun;
-* `phaseflow_cmdline_arguments_cli_ic.sh`: the command line used (`-i` prefix +
-  `_cmdline_arguments_cli_ic.sh`), as an executable script that `cd`s to the
+* `phaseflow_cmdline_arguments_make_initial_conditions.sh`: the command line used (`-i` prefix +
+  `_cmdline_arguments_make_initial_conditions.sh`), as an executable script that `cd`s to the
   directory where the command was run and repeats it (`sh <file>`);
 * `ic_*.png`: diagnostic plots, with `--make-plot`.
 
@@ -449,7 +449,7 @@ from a grid of runs, and can serve as a template.
 | `outputs` | readers for `.log` files and snapshots, `find_snapshots`, `read_mass_families`, `find_families_file` |
 | `analysis` | event rates (families classified with `resolve_families`), total density and mass, diffusion coefficient, `q`, fluxes, small fitting helpers |
 | `plotting` | diagnostic plots of the initial conditions |
-| `cli_ic`, `cli_profile` | the two command-line tools |
+| `make_initial_conditions`, `make_mass_profile` | the two command-line tools (`phaseflow-multimass-ic`, `phaseflow-mass-profile`; called `cli_ic`, `cli_profile` before 2026-11-27) |
 | `data/` | remnant-mass tables (`tfin_mzams_mfin_mrem_{delayed,rapid,startrack}.dat`) |
 
 ## Mapping from the original scripts

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy import integrate
 
-from phaseflow_multimass import cli_ic, cli_profile
+from phaseflow_multimass import make_initial_conditions, make_mass_profile
 from phaseflow_multimass.imf import BrokenPowerLawIMF
 from phaseflow_multimass.populations import (COMPACT_REMNANT, MAIN_SEQUENCE, WHITE_DWARF,
                                              assign_capture_radii, complete_mass_edges,
@@ -132,8 +132,8 @@ def test_capture_radii():
 
 def test_cli_end_to_end(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    cli_profile.main(["--npoints", "60", "plummer-cusp", "--mcluster", "1e6", "--mbh", "1e3"])
-    cli_ic.main(["--mbhMass", "1e3", "--nbins", "20", "--eta-ryu", "--top-heavy", "1.7",
+    make_mass_profile.main(["--npoints", "60", "plummer-cusp", "--mcluster", "1e6", "--mbh", "1e3"])
+    make_initial_conditions.main(["--mbhMass", "1e3", "--nbins", "20", "--eta-ryu", "--top-heavy", "1.7",
                  "--single-mass"])
     ini = (tmp_path / "phaseflow_standard.ini").read_text()
     assert ini.count("density=encmass_") == 20
@@ -144,8 +144,8 @@ def test_cli_end_to_end(tmp_path, monkeypatch):
     msum = sum(np.loadtxt(tmp_path / f"encmass_{i}.ic")[:, 1] for i in range(20))
     np.testing.assert_allclose(msum, mtot, rtol=1e-10)
     # the command lines are saved as scripts that repeat them
-    for name, cmd in (("phaseflow_cmdline_arguments_cli_ic.sh", "phaseflow-multimass-ic --mbhMass 1e3"),
-                      ("encmass_total_cmdline_arguments_cli_profile.sh",
+    for name, cmd in (("phaseflow_cmdline_arguments_make_initial_conditions.sh", "phaseflow-multimass-ic --mbhMass 1e3"),
+                      ("encmass_total_cmdline_arguments_make_mass_profile.sh",
                        "phaseflow-mass-profile --npoints 60 plummer-cusp")):
         lines = (tmp_path / name).read_text().splitlines()
         assert lines[0] == "#!/bin/sh" and lines[3] == "cd " + str(tmp_path)
@@ -154,7 +154,7 @@ def test_cli_end_to_end(tmp_path, monkeypatch):
 
 def test_cli_analytic_density(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    cli_ic.main(["--mbhMass", "1e6", "--nbins", "15", "--density", "Dehnen",
+    make_initial_conditions.main(["--mbhMass", "1e6", "--nbins", "15", "--density", "Dehnen",
                  "--density-params", "gamma=1.5", "scaleRadius=10", "--total-mass", "1e8",
                  "--single-mass"])
     ini = (tmp_path / "phaseflow_standard.ini").read_text()
@@ -179,14 +179,14 @@ def test_cli_analytic_density(tmp_path, monkeypatch):
 def test_cli_density_errors(tmp_path, monkeypatch, argv):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit):
-        cli_ic.main(argv + ["--no-output"])
+        make_initial_conditions.main(argv + ["--no-output"])
 
 
 def test_cli_density_rejected_by_agama(tmp_path, monkeypatch):
     pytest.importorskip("agama")
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit):
-        cli_ic.main(["--density", "Dehnen", "--density-params", "gama=1.5",
+        make_initial_conditions.main(["--density", "Dehnen", "--density-params", "gama=1.5",
                      "--total-mass", "1", "--no-output"])
 
 
@@ -194,12 +194,12 @@ def test_cli_coulomb_log(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     args = ["--mbhMass", "100", "--nbins", "10", "--density", "Dehnen",
             "--density-params", "gamma=1", "scaleRadius=2", "--total-mass", "1e6"]
-    cli_ic.main(args)
+    make_initial_conditions.main(args)
     default = (tmp_path / "phaseflow_standard.ini").read_text()
     lnl = float(default.split("coulombLog=")[1].split()[0])
     assert lnl == pytest.approx(np.log(0.4 * 100 / 0.5), abs=0.5)      # ln(0.4 Mbh/<m>)
     assert not (tmp_path / "phaseflow_singleM1.00R1.00.ini").exists()   # opt-in only
-    cli_ic.main(args + ["--coulomb-log", "12.5", "--single-mass"])
+    make_initial_conditions.main(args + ["--coulomb-log", "12.5", "--single-mass"])
     for name in ["phaseflow_standard.ini", "phaseflow_singleM1.00R1.00.ini"]:
         assert "coulombLog=1.25000000000000e+01" in (tmp_path / name).read_text()
 
@@ -248,7 +248,7 @@ def test_white_dwarf_capture_exponent():
 
 def test_cli_mass_edges(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    cli_ic.main(["--mbhMass", "1e6", "--mBreak", "1", "--mass-edges", "0.05", "1", "5", "20", "100",
+    make_initial_conditions.main(["--mbhMass", "1e6", "--mBreak", "1", "--mass-edges", "0.05", "1", "5", "20", "100",
                  "--density", "Dehnen", "--density-params", "gamma=1.5", "scaleRadius=10",
                  "--total-mass", "1e8"])
     ini = (tmp_path / "phaseflow_standard.ini").read_text()
@@ -258,31 +258,31 @@ def test_cli_mass_edges(tmp_path, monkeypatch):
     assert 8.7 in list(fam["m_lo"]) and list(fam["kind"]) == ["MS", "WD", "WD", "NS", "BH"]
     assert fam["mass_frac"].sum() == pytest.approx(1.0)
     # the default log binning writes the families file too
-    cli_ic.main(["--mbhMass", "1e6", "--nbins", "12", "--density", "Dehnen", "--density-params",
+    make_initial_conditions.main(["--mbhMass", "1e6", "--nbins", "12", "--density", "Dehnen", "--density-params",
                  "gamma=1.5", "scaleRadius=10", "--total-mass", "1e8", "-i", "log"])
     assert len(read_mass_families(tmp_path / "log_standard_families.dat")) == 12
     # WD/NS transition set on the command line
-    cli_ic.main(["--mbhMass", "1e6", "--mBreak", "1", "--m-wd-max", "8", "--mass-edges", "0.05", "1",
+    make_initial_conditions.main(["--mbhMass", "1e6", "--mBreak", "1", "--m-wd-max", "8", "--mass-edges", "0.05", "1",
                  "20", "100", "--density", "Dehnen", "--density-params", "gamma=1.5",
                  "scaleRadius=10", "--total-mass", "1e8", "-i", "wd8"])
     fam = read_mass_families(tmp_path / "wd8_standard_families.dat")
     assert list(fam["m_hi"]) == [1, 8, 20, 100] and list(fam["kind"]) == ["MS", "WD", "NS", "BH"]
     with pytest.raises(SystemExit):
-        cli_ic.main(["--m-wd-max", "9.5", "--no-output"])
+        make_initial_conditions.main(["--m-wd-max", "9.5", "--no-output"])
 
 
 def test_milky_way_profile_matches_ic_tool(tmp_path, monkeypatch):
     # phaseflow-mass-profile milky-way reproduces the grid of phaseflow-multimass-ic --milky-way
     pytest.importorskip("agama")
     monkeypatch.chdir(tmp_path)
-    cli_ic.main(["--milky-way", "--nsc-sersic", "3", "--mBreak", "2", "--nbins", "20"])
-    cli_profile.main(["-o", "prof.ic", "milky-way", "--nsc-sersic", "3"])
+    make_initial_conditions.main(["--milky-way", "--nsc-sersic", "3", "--mBreak", "2", "--nbins", "20"])
+    make_mass_profile.main(["-o", "prof.ic", "milky-way", "--nsc-sersic", "3"])
     np.testing.assert_allclose(np.loadtxt("prof.ic"), np.loadtxt("encmass_total.ic"), rtol=1e-12)
 
 
 def test_cli_tde_accreted_fraction(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    cli_ic.main(["--density", "Dehnen", "--density-params", "gamma=1", "scaleRadius=2",
+    make_initial_conditions.main(["--density", "Dehnen", "--density-params", "gamma=1", "scaleRadius=2",
                  "--total-mass", "1e6", "--mbhMass", "100", "--mass-edges", "0.08", "1", "3",
                  "8.7", "20", "100", "--mBreak", "3", "--tde-accreted-fraction", "0.5",
                  "--single-mass"])
@@ -292,7 +292,7 @@ def test_cli_tde_accreted_fraction(tmp_path, monkeypatch):
     assert (fam.capt_frac[~tde] == 1).all()            # direct captures
     assert "captureMassFraction=5.00000000000000e-01" in (tmp_path / "phaseflow_singleM1.00R1.00.ini").read_text()
     with pytest.raises(SystemExit):
-        cli_ic.main(["--tde-accreted-fraction", "1.5", "--no-output"])
+        make_initial_conditions.main(["--tde-accreted-fraction", "1.5", "--no-output"])
 
 
 def test_cli_age_or_mbreak(tmp_path, monkeypatch, capsys):
@@ -302,8 +302,8 @@ def test_cli_age_or_mbreak(tmp_path, monkeypatch, capsys):
             "--density-params", "gamma=1", "scaleRadius=2", "--total-mass", "1e6"]
     # --age equivalent to --mBreak (same lifetimes)
     age = ms_lifetime_gyr(3.0) * 1e3
-    cli_ic.main(base + ["--mBreak", "3", "-i", "mb"])
-    cli_ic.main(base + ["--age", repr(age), "-i", "age"])
+    make_initial_conditions.main(base + ["--mBreak", "3", "-i", "mb"])
+    make_initial_conditions.main(base + ["--age", repr(age), "-i", "age"])
     ini = lambda f: [l for l in (tmp_path / f).read_text().splitlines() if "fileOut" not in l]
     assert ini("mb_standard.ini") == ini("age_standard.ini")
     fam = read_mass_families(tmp_path / "age_standard_families.dat")
@@ -311,15 +311,15 @@ def test_cli_age_or_mbreak(tmp_path, monkeypatch, capsys):
     assert "mBreak = 3 Msun (age %g Myr, lifetimes fit)" % age in header
     # mutually exclusive
     with pytest.raises(SystemExit):
-        cli_ic.main(base + ["--mBreak", "3", "--age", "100", "--no-output"])
+        make_initial_conditions.main(base + ["--mBreak", "3", "--age", "100", "--no-output"])
     # default: mBreak = 1.25
-    cli_ic.main(base + ["-i", "default"])
+    make_initial_conditions.main(base + ["-i", "default"])
     assert "mBreak = 1.25 Msun" in (tmp_path / "default_standard_families.dat").read_text()
     # younger than the most massive star: nothing has evolved
-    cli_ic.main(base + ["--age", "1", "-i", "young"])
+    make_initial_conditions.main(base + ["--age", "1", "-i", "young"])
     assert set(read_mass_families(tmp_path / "young_standard_families.dat").kind) == {"MS"}
     # power-law lifetimes: 10 Gyr m^-2.5 -> 1 Gyr gives 10^(1/2.5) Msun
-    cli_ic.main(base + ["--age", "1000", "--lifetimes", "powerlaw", "-i", "pl"])
+    make_initial_conditions.main(base + ["--age", "1000", "--lifetimes", "powerlaw", "-i", "pl"])
     assert "mBreak = %g Msun" % 10 ** 0.4 in (tmp_path / "pl_standard_families.dat").read_text()
     with pytest.raises(SystemExit):
-        cli_ic.main(base + ["--age", "-5", "--no-output"])
+        make_initial_conditions.main(base + ["--age", "-5", "--no-output"])
