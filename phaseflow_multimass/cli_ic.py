@@ -7,7 +7,8 @@ What it does
 1. Builds the IMF (Kroupa, or a top-heavy variant) and splits it into
    ``--nbins`` logarithmic bins in initial mass, or into the bins given by
    ``--mass-edges`` (with edges added where the kind of object changes).
-2. Evolves every bin to the age at which the turn-off mass is ``--mBreak``,
+2. Evolves every bin to the age at which the turn-off mass is ``--mBreak``
+   (or to the age ``--age`` in Myr, converted with ``--lifetimes``),
    turning stars into white dwarfs, neutron stars or black holes, and sets the
    tidal or direct-capture radius of each family around a BH of mass
    ``--mbhMass``.
@@ -23,8 +24,10 @@ What it does
      analytic profile known to Agama/Phaseflow, e.g.
      ``--density Dehnen --density-params gamma=1.5 scaleRadius=10 --total-mass 1e8``.
      Each family section then contains ``density=Dehnen``, the parameters, and
-     ``mass=`` (its share of M). No ``encmass`` files are written. When agama
-     is installed, the name and parameters are checked before writing.
+     ``mass=`` (its share of M). No ``encmass`` files are written. The name
+     and parameters are checked before writing, with agama if it is installed
+     and otherwise with the local models of ``densities`` (Dehnen, Plummer,
+     Spheroid, Sersic; other models are then written unchecked).
 4. Writes ``<ini>_standard.ini`` for the multi-mass run and, if
    ``--single-mass`` is given, ``<ini>_singleM1.00R1.00.ini``: a run where
    every star has 1 Msun and 1 Rsun, for comparison. It also writes
@@ -42,6 +45,12 @@ import sys
 
 import numpy as np
 
+if __package__ in (None, ""):
+    # run as a script (python phaseflow_multimass/cli_ic.py): make the package importable
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    __package__ = "phaseflow_multimass"
+
+from .cmdline import write_command_file
 from .imf import BrokenPowerLawIMF
 from .inifile import PhaseflowSettings, density_spec, write_phaseflow_section, write_species
 from .populations import (assign_capture_radii, complete_mass_edges, generate_families,
@@ -49,8 +58,8 @@ from .populations import (assign_capture_radii, complete_mass_edges, generate_fa
 from .profiles import (agama_density_function, analytic_density, enclosed_mass,
                        load_mass_profile, milky_way_density, parse_density_params,
                        save_mass_profile, split_mass_profile)
-from .stellar_evolution import (BressanRadius, RemnantMassTable, ms_radius_powerlaw,
-                                remnant_mass_madau)
+from .stellar_evolution import (BressanRadius, RemnantMassTable, ms_lifetime_gyr,
+                                ms_radius_powerlaw, remnant_mass_madau, turnoff_mass)
 from .tidal import tidal_radius_pc
 from .units import CodeUnits, gravitational_radius_pc
 
@@ -66,6 +75,11 @@ def build_parser():
                    help="direct-capture radius in gravitational radii G M_bh / c^2")
     g.add_argument("--eta-ryu", dest="eta_ryu", action="store_true",
                    help="use the Ryu et al. (2020) form factor eta(m, M_bh) in the tidal radius")
+    g.add_argument("--tde-accreted-fraction", dest="tde_accreted_fraction", type=float,
+                   default=0.3, metavar="F",
+                   help="fraction of the mass of a tidally disrupted star (MS or WD) accreted by "
+                        "the BH (captureMassFraction; also in the single-mass run); direct "
+                        "captures always accrete 1")
 
     g = p.add_argument_group("stellar population")
     g.add_argument("--nbins", type=int, default=100,
@@ -85,8 +99,17 @@ def build_parser():
     g.add_argument("--m-wd-max", dest="m_wd_max", type=float, default=8.7,
                    help="largest initial mass [Msun] that forms a white dwarf; heavier stars "
                         "become neutron stars or black holes (must be below 9)")
-    g.add_argument("--mBreak", type=float, default=1.25,
-                   help="main-sequence turn-off mass [Msun]; sets the age of the population")
+    age = g.add_mutually_exclusive_group()
+    age.add_argument("--mBreak", type=float, default=None,
+                     help="main-sequence turn-off mass [Msun]; sets the age of the population "
+                          "(default 1.25 if neither --mBreak nor --age is given)")
+    age.add_argument("--age", type=float, default=None, metavar="MYR",
+                     help="age of the population [Myr], instead of --mBreak: the turn-off mass "
+                          "is computed from it with the lifetimes of --lifetimes")
+    g.add_argument("--lifetimes", choices=("fit", "powerlaw"), default="fit",
+                   help="stellar lifetimes used to convert --age into a turn-off mass, and to "
+                        "report the age of --mBreak: 'fit' (Raiteri+96 / PARSEC fit) or "
+                        "'powerlaw' (10 Gyr m^-2.5, Bortolas 2022)")
     g.add_argument("--top-heavy", dest="top_heavy", type=float, default=None, metavar="SLOPE",
                    help="use a top-heavy IMF with this slope above --top-heavy-m-change "
                         "(default: Kroupa, slope 2.3)")
@@ -134,11 +157,15 @@ def build_parser():
                    help="total stellar mass [Msun] of the analytic profile")
     g.add_argument("--milky-way", action="store_true",
                    help="ignore --density and build the Milky Way Sersic bulge + NSC profile of "
-                        "Bortolas (2022) (requires agama); it is saved to encmass_total.ic. "
+                        "Bortolas (2022); it is saved to encmass_total.ic. "
                         "Same as running 'phaseflow-mass-profile milky-way' first (identical "
                         "with the default --mbhMass, --nrg and --gridSizeDF)")
     g.add_argument("--nsc-sersic", "--compact-nsc", dest="nsc_sersic", type=float, default=None,
                    help="Sersic index of the Milky Way NSC (default 2)")
+    g.add_argument("--density-backend", choices=("auto", "agama", "local"), default="auto",
+                   help="how the density models are computed: with agama, with the local models "
+                        "of phaseflow_multimass.densities (Dehnen, Plummer, Spheroid, Sersic; "
+                        "enclosed masses agree with agama to <1e-3), or agama if installed")
 
     g = p.add_argument_group("Phaseflow run")
     g.add_argument("--tTotal", type=float, default=14.0, help="total integration time [Gyr]")
@@ -200,8 +227,9 @@ def _density_mode(parser, args, units):
 
     Returns ``(spec, agama_density)``. ``spec`` is None for an enclosed-mass
     file, or the ``density=...`` lines of an analytic profile.
-    ``agama_density`` is the profile in code units (None if it is a file or if
-    agama is missing).
+    ``agama_density`` is the profile in code units (an ``agama.Density`` or a
+    local density; None if it is a file or if the model needs agama, which is
+    missing).
     """
     if args.milky_way or os.path.isfile(args.density):
         if args.density_params or args.total_mass is not None:
@@ -220,19 +248,60 @@ def _density_mode(parser, args, units):
     except ValueError as exc:
         parser.error(str(exc))
     try:
-        dens = analytic_density(args.density, args.total_mass / units.mass_msun, params)
-    except ImportError:
-        print("     . WARNING: agama not installed, the density profile cannot be checked")
+        dens = analytic_density(args.density, args.total_mass / units.mass_msun, params,
+                                backend=args.density_backend)
+        print("     . density profile checked with "
+              + ("agama" if type(dens).__module__.startswith("agama") else "the local models"))
+    except ImportError as exc:
+        if args.density_backend == "agama":
+            parser.error(f"--density-backend agama: {exc}")
+        print(f"     . WARNING: {exc}; the density profile cannot be checked")
         dens = None
     except ValueError as exc:
         parser.error(str(exc))
     return spec, dens
 
 
+DEFAULT_MBREAK = 1.25
+
+
+def _check_tde_fraction(parser, args):
+    if not 0.0 <= args.tde_accreted_fraction <= 1.0:
+        parser.error("--tde-accreted-fraction must be between 0 and 1")
+
+
+def _resolve_age(parser, args):
+    """Set ``args.mBreak`` from ``--age`` (or the default), and ``args.age`` from ``--mBreak``.
+
+    With ``--age`` younger than the lifetime of the most massive star
+    (``--mMax``, or the last ``--mass-edges``) no star has evolved yet, and
+    ``mBreak`` is set to that mass: all families are main-sequence stars.
+    """
+    if args.age is None:
+        if args.mBreak is None:
+            args.mBreak = DEFAULT_MBREAK
+        if not args.mBreak > 0:
+            parser.error("--mBreak must be positive")
+        args.age = float(ms_lifetime_gyr(args.mBreak, prescription=args.lifetimes)) * 1e3
+        return
+    if not args.age > 0:
+        parser.error("--age must be positive")
+    m_top = args.mass_edges[-1] if args.mass_edges else args.mMax
+    m_to = float(turnoff_mass(args.age * 1e-3, prescription=args.lifetimes))
+    if m_to >= m_top:
+        print("     . age %g Myr: no star has evolved yet (turn-off mass %s > %g Msun); "
+              "mBreak set to %g Msun, all families are main-sequence stars"
+              % (args.age, "inf" if not np.isfinite(m_to) else "%.4g" % m_to, m_top, m_top))
+        m_to = float(m_top)
+    args.mBreak = m_to
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     units = CodeUnits(args.l0, args.m0)
+    _check_tde_fraction(parser, args)
+    _resolve_age(parser, args)
     _print_header(args, units)
     spec, analytic = _density_mode(parser, args, units)
 
@@ -268,7 +337,8 @@ def main(argv=None):
         return generate_families(imf, args.nbins, mbreak, ms_radius=ms_radius,
                                  remnant_mass=remnant, f_bh=args.f_bh,
                                  f_low_mass_remnant=args.f_low_mass_remnant,
-                                 m_wd_max=args.m_wd_max, edges=edges)
+                                 m_wd_max=args.m_wd_max, edges=edges,
+                                 tde_mass_fraction=args.tde_accreted_fraction)
 
     mbh = args.mbhMass
     fam = assign_capture_radii(make(args.mBreak), mbh, n_rg=args.nrg, use_eta_ryu=args.eta_ryu)
@@ -288,7 +358,11 @@ def main(argv=None):
     # --- total mass profile (pc, Msun), used for the files and the plots ------
     r_pc = m_enc = None
     if args.milky_way:
-        dens = agama_density_function(milky_way_density(args.nsc_sersic))
+        try:
+            mw = milky_way_density(args.nsc_sersic, backend=args.density_backend)
+        except ImportError as exc:
+            parser.error(f"--density-backend agama: {exc}")
+        dens = agama_density_function(mw)
         r_pc = np.logspace(np.log10(fam.capture_radius_pc.min()), 4.0, args.gridSizeDF)
         m_enc = enclosed_mass(dens, r_pc)
     elif spec is None:
@@ -343,15 +417,20 @@ def main(argv=None):
             "written by phaseflow-multimass-ic: " + " ".join(sys.argv[1:] if argv is None
                                                                else argv),
             "IMF: %s" % imf,
-            "mBreak = %g Msun; m_wd_max = %g Msun; mbh = %g Msun; bins: %s" % (
-                args.mBreak, args.m_wd_max, mbh, "--mass-edges" if edges is not None
-                else "%d log bins" % args.nbins),
+            "mBreak = %g Msun (age %g Myr, lifetimes %s); m_wd_max = %g Msun; mbh = %g Msun; "
+            "bins: %s" % (
+                args.mBreak, args.age, args.lifetimes, args.m_wd_max, mbh,
+                "--mass-edges" if edges is not None else "%d log bins" % args.nbins),
             "edges added because the kind of object changes there: %s" % (
                 " ".join("%.6g" % m for m in added_edges) or "none"),
             "m_lo, m_hi, m_ini (= sqrt(m_lo m_hi)) are initial masses; Mstar is the evolved "
             "mass [Msun]; r_capt_pc in pc",
         ])
         print(f"  > Wrote {fam_file}")
+
+        cmd_file = write_command_file(args.ini_file + "_cmdline_arguments_cli_ic.sh",
+                                      "phaseflow-multimass-ic", __file__, argv)
+        print(f"  > Wrote {cmd_file}")
 
         if args.single_mass:
             # single-mass comparison run: m = 1 Msun, R = R_MS(1 Msun), eta = 1
@@ -361,7 +440,7 @@ def main(argv=None):
             ini = args.ini_file + tag + ".ini"
             write_species(ini, mstar=[m1 / units.mass_msun],
                           capture_radius=[rt1 / units.length_pc], capture_exponent=[1.0 / 3.0],
-                          capture_mass_fraction=[0.3], **single_density)
+                          capture_mass_fraction=[args.tde_accreted_fraction], **single_density)
             write_phaseflow_section(ini, PhaseflowSettings(
                 mbh=mbh / units.mass_msun, coulomb_log=coulomb_log_single,
                 file_out=args.out_file + tag + "_", **common))
@@ -369,7 +448,8 @@ def main(argv=None):
 
     if args.make_plot:
         if r_pc is None:
-            print("  > No mass profile to plot (agama missing); skipping the mass_profile plot")
+            print("  > No mass profile to plot (model not available without agama); "
+                  "skipping the mass_profile plot")
             r_pc = m_enc = np.array([])
         from .plotting import plot_ic_diagnostics
         figs = plot_ic_diagnostics(fam, imf, mbh, r_pc, m_enc, ms_radius=ms_radius,

@@ -12,7 +12,7 @@ authors = [{ name = "Elisa Bortolas" }]
 dependencies = ["numpy", "scipy", "pandas", "matplotlib"]
 
 [project.optional-dependencies]
-agama = ["agama"]   # needed only for the Milky Way profile
+agama = ["agama"]   # optional: the local models of densities.py are used without it
 test = ["pytest"]
 
 [project.scripts]

@@ -9,8 +9,9 @@ file ``r  M(<r)``. A multi-mass model is built in two steps:
    (:func:`split_mass_profile`). This makes the initial conditions unsegregated.
 
 Two analytic models are available. :func:`milky_way_density` gives a Sersic
-bulge plus a Sersic nuclear star cluster and needs ``agama``; it is the
-model of Bortolas (2022, arXiv:2201.08397). :func:`plummer_cusp_density`
+bulge plus a Sersic nuclear star cluster, the model of Bortolas (2022,
+arXiv:2201.08397); it uses ``agama`` if installed and otherwise the local
+models of :mod:`phaseflow_multimass.densities`. :func:`plummer_cusp_density`
 gives a Plummer cluster with a central cusp around an intermediate-mass
 black hole, as in Tang et al. (2023, arXiv:2312.11887).
 """
@@ -99,8 +100,23 @@ def parse_density_params(tokens):
     return params
 
 
-def analytic_density(name, mass, params):
-    """Return the ``agama.Density`` of an analytic profile, checking name and parameters.
+def _use_agama(backend):
+    """Return True to use agama, False for the local models of :mod:`.densities`."""
+    if backend not in ("auto", "agama", "local"):
+        raise ValueError(f"backend must be 'auto', 'agama' or 'local', not {backend!r}")
+    if backend == "local":
+        return False
+    try:
+        import agama  # noqa: F401
+        return True
+    except ImportError:
+        if backend == "agama":
+            raise
+        return False
+
+
+def analytic_density(name, mass, params, backend="auto"):
+    """Return the density of an analytic profile, checking name and parameters.
 
     Parameters
     ----------
@@ -111,20 +127,37 @@ def analytic_density(name, mass, params):
         Total mass (code units).
     params : dict
         Other parameters (code units), e.g. ``{"gamma": "1.5", "scaleRadius": "10"}``.
+    backend : {"auto", "agama", "local"}
+        ``"auto"`` uses agama if it is installed and otherwise the local
+        models of :mod:`phaseflow_multimass.densities` (Dehnen, Plummer,
+        Spheroid, Sersic), which follow Agama's definitions and checks.
+
+    Returns
+    -------
+    agama.Density or densities.LocalDensity
+        Both have ``density(points)``, ``enclosedMass(r)`` and ``totalMass()``.
 
     Raises
     ------
     ImportError
-        If agama is not installed.
+        If agama is needed (``backend="agama"``, or a model not available
+        locally) but not installed.
     ValueError
-        If Agama does not accept the profile name or one of the parameters.
+        If the profile name or one of the parameters is not accepted.
     """
-    import agama
-
+    if _use_agama(backend):
+        import agama
+        try:
+            return agama.Density(type=name, mass=mass, **params)
+        except Exception as exc:   # agama raises a generic RuntimeError
+            raise ValueError(f"Agama rejected density={name} with {params}: {exc}") from None
+    from .densities import local_density
     try:
-        return agama.Density(type=name, mass=mass, **params)
-    except Exception as exc:   # agama raises a generic RuntimeError
-        raise ValueError(f"Agama rejected density={name} with {params}: {exc}") from None
+        return local_density(name, mass, **params)
+    except NotImplementedError as exc:
+        raise ImportError(f"agama is not installed and {exc}") from None
+    except ValueError as exc:
+        raise ValueError(f"density={name} with {params} not accepted: {exc}") from None
 
 
 # ============================================================================ #
@@ -137,8 +170,8 @@ MW_NSC = dict(mass=4.0e7, scaleRadius=6.0, sersicIndex=2.0)
 
 
 def milky_way_density(nsc_sersic_index=None, bulge=None, nsc=None, include_bulge=True,
-                      include_nsc=True):
-    """Return an ``agama.Density`` for a Milky Way-like bulge plus nuclear star cluster.
+                      include_nsc=True, backend="auto"):
+    """Return the density of a Milky Way-like bulge plus nuclear star cluster.
 
     The defaults are a Sersic bulge with ``M = 9.1e9 Msun``,
     ``R_s = 1040 pc`` and ``n = 1.3``, and a Sersic NSC with
@@ -154,25 +187,37 @@ def milky_way_density(nsc_sersic_index=None, bulge=None, nsc=None, include_bulge
         ``sersicIndex``).
     include_bulge, include_nsc : bool
         Which components to include.
+    backend : {"auto", "agama", "local"}
+        ``"auto"`` uses agama if installed, otherwise the local deprojected
+        Sersic models of :mod:`phaseflow_multimass.densities`. The enclosed
+        mass of the two agrees to better than 1e-3 (Agama interpolates the
+        deprojected profile on 32 points, the local model on 600).
+
+    Returns
+    -------
+    agama.Density or densities.CompositeDensity
     """
-    import agama  # imported here so the rest of the package works without agama
 
     bulge_par = {**MW_BULGE, **(bulge or {})}
     nsc_par = {**MW_NSC, **(nsc or {})}
     if nsc_sersic_index is not None:
         nsc_par["sersicIndex"] = nsc_sersic_index
-    comps = []
-    if include_bulge:
-        comps.append(agama.Density(type="Sersic", **bulge_par))
-    if include_nsc:
-        comps.append(agama.Density(type="Sersic", **nsc_par))
-    if not comps:
+    pars = ([bulge_par] if include_bulge else []) + ([nsc_par] if include_nsc else [])
+    if not pars:
         raise ValueError("At least one component must be included")
-    return comps[0] if len(comps) == 1 else agama.Density(*comps)
+    if _use_agama(backend):
+        import agama  # imported here so the rest of the package works without agama
+        comps = [agama.Density(type="Sersic", **p) for p in pars]
+        return comps[0] if len(comps) == 1 else agama.Density(*comps)
+    from .densities import CompositeDensity, local_density
+    comps = [local_density("Sersic", **p) for p in pars]
+    return comps[0] if len(comps) == 1 else CompositeDensity(*comps)
 
 
 def agama_density_function(dens):
-    """Turn an ``agama.Density`` into a scalar function ``rho(r)`` along the x axis."""
+    """Turn an ``agama.Density`` (or a local density) into a scalar function ``rho(r)`` along the x axis."""
+    if hasattr(dens, "rho"):        # local density (densities.LocalDensity): fast scalar path
+        return lambda r: float(dens.rho(float(r)))
     return lambda r: float(dens.density(np.array([[r, 0.0, 0.0]]))[0])
 
 

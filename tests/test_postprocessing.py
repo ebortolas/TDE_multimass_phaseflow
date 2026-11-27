@@ -153,6 +153,31 @@ def test_classification_with_families_file(tmp_path):
     assert ev.max() > 0
 
 
+def test_early_correction_reference_and_retention(tmp_path):
+    # mBreak = 1: the WD family (m_ini = 1.5) must not be the reference, the MS one (0.5) is;
+    # half of the BHs were ejected (retained = 0.5), but all their progenitors were stars
+    make_run(tmp_path, "num", mstars=(0.5, 0.6, 10.0), exps=(0.333, 0.333, 1.0))
+    run = pm.find_snapshots(str(tmp_path / "output_te*"))
+    t = np.asarray(pm.read_log_file(run.logname)[0]["Time"])
+    rows = ["0 0.1 1 0.5 0.5 MS 0.8 0.4 1e-6 0.333 0.3 1",
+            "1 1 2 1.5 0.6 WD 0.1 0.3 1e-8 0.333 0.3 1",
+            "2 20 100 40 10 BH 0.01 0.3 1e-9 1 1 0.5"]
+    (tmp_path / "phaseflow_standard_families.dat").write_text(
+        "# test\n# fileOut = output_test_\ni m_lo m_hi m_ini Mstar kind number mass_frac "
+        "r_capt_pc capt_exp capt_frac retained\n" + "\n".join(rows) + "\n")
+    t2m = lambda tc: np.where(tc < 10.0, 50.0, 0.4)
+    ev = pm.get_event_rate("2", run.logname, t_to_m=t2m, earlymasstimecorrection=True)[1]
+    # reference: 1 TDE per unit time from 1e4/0.5 stars; BH progenitors: 3e4/10/0.5 = 6000
+    early = t < 10
+    np.testing.assert_allclose(ev[early], t[early] * 6000 / 2e4)
+    assert np.all(ev[~early] == ev[~early][0])
+    # m_ref=2 reproduces the old choice (last family with m_ini <= 2, here the WD)
+    ev_old = pm.get_event_rate("2", run.logname, t_to_m=t2m, earlymasstimecorrection=True,
+                               m_ref=2.0)[1]
+    # (WD events counted with its initial mass: 0.6 * 2 / 1.5 per unit time)
+    np.testing.assert_allclose(ev_old[early], 0.8 * t[early] * 6000 / (2e4 / 1.5))
+
+
 def test_flux_and_peak(tmp_path):
     make_run(tmp_path, "num")
     run = pm.find_snapshots(str(tmp_path / "output_te*"))
@@ -167,5 +192,74 @@ def test_flux_and_peak(tmp_path):
     assert peak_radius(r, np.exp(-np.log(r / 3e-3) ** 2)) == pytest.approx(3e-3, rel=0.01)
 
 
+def test_diffusion_coefficient_normalisation(tmp_path):
+    # Phaseflow writes D_RR/R(0) = M_i mu_i / (m_i lnL), with M_i the current family mass
+    make_run(tmp_path, "num")
+    run = pm.find_snapshots(str(tmp_path / "output_te*"))
+    for i in range(2):   # current masses: half of the initial ones (1e4, 2e4) in the log
+        fn = snapshot_filename(run.basename, "21", str(i))
+        head = open(fn).readlines()[:3]
+        snap = np.loadtxt(fn)
+        snap[:, 5] = np.linspace(0, 0.5e4 * (i + 1), len(snap))   # M(E)
+        snap[:, 16] = 0.5e4 * (i + 1) * (i + 1)                    # D_RR/R(0) = M_i * mu_i/(m lnL)
+        with open(fn, "w") as f:
+            f.writelines(head)
+            np.savetxt(f, snap)
+    D = pm.obtain_diff_coeff(run.basename, run.logname, "21", run.family_list)
+    np.testing.assert_allclose(D, 7.5 * (0.5 * 1 + 10.0 * 2))
+    D0 = pm.obtain_diff_coeff(run.basename, run.logname, "21", run.family_list, "initial")
+    np.testing.assert_allclose(D0, D / 2)
+    q = pm.obtain_q(run.basename, run.logname, "21", run.family_list, "0")
+    np.testing.assert_allclose(q, D * 1.0 / (2 * 1000 * 1e-6 / 1.0))
+
+
 def test_family_index():
     assert family_index("c") == 2 and family_index("12") == 12 and family_index("") == 0
+
+
+@pytest.mark.filterwarnings("ignore:no families file")
+def test_single_family_id_accepted(tmp_path):
+    # 11 families, so that the id "10" would be split into "1" and "0" if iterated over
+    make_run(tmp_path, "num", mstars=(0.5,) * 11, exps=(0.333,) * 11)
+    run = pm.find_snapshots(str(tmp_path / "output_te*"))
+    b, log, t = run.basename, run.logname, run.time_list[0]
+    for fam in ("10", 10):
+        np.testing.assert_allclose(pm.tot_mass(b, t, fam)[0], pm.tot_mass(b, t, ["10"])[0])
+        np.testing.assert_allclose(pm.tot_density(b, t, fam)[0], 11 * pm.tot_density(b, t, ["0"])[0])
+        np.testing.assert_allclose(pm.get_total_event_rate(log, fam)[1],
+                                   pm.get_total_event_rate(log, ["10"])[1])
+    m_rho = pm.get_global_properties(b, "10", t)
+    np.testing.assert_allclose(m_rho[0], pm.tot_mass(b, t, ["10"])[0])
+    np.testing.assert_allclose(pm.event_rate_vs_time(run, "10")[1],
+                               pm.event_rate_vs_time(run, ["10"])[1])
+
+
+@pytest.mark.filterwarnings("ignore:no families file")
+def test_lettered_run_ids_and_exponent_times(tmp_path):
+    # Phaseflow writes times with %g, so with 5+ families "1e+03e" is time 1e+03, family "e"
+    make_run(tmp_path, "letter", mstars=(0.5,) * 6, exps=(0.333,) * 6,
+             times=("0", "1e-05", "3.5", "1e+03"))
+    run = pm.find_snapshots(str(tmp_path / "output_te*"))
+    assert list(run.time_list) == ["0", "1e-05", "3.5", "1e+03"]
+    assert list(run.family_list) == list("abcdef")
+    old = pm.find_snapshots(str(tmp_path / "output_te*"), notalphaname=True)  # old keyword
+    assert list(old.family_list) == list(run.family_list)
+    b, t = run.basename, "1e+03"
+    ref = pm.tot_mass(b, t, "e")[0]
+    for fam in (4, "4", ["e"], [4]):
+        np.testing.assert_allclose(pm.tot_mass(b, t, fam)[0], ref)
+    np.testing.assert_allclose(ref, 5 * pm.tot_mass(b, t, "a")[0])
+    assert pm.read_family_snapshot(b, t, 4, return_params=True)[1].mstar == 0.5
+    np.testing.assert_allclose(pm.get_total_event_rate(run.logname, 4)[1],
+                               pm.get_total_event_rate(run.logname, "e")[1])
+
+
+def test_snapshot_filename_forms(tmp_path):
+    base = str(tmp_path / "out_")
+    for name in ("out_2c", "out_2_30", "out_5"):
+        (tmp_path / name).write_text("")
+    assert snapshot_filename(base, "2", 2).endswith("out_2c")
+    assert snapshot_filename(base, "2", "c").endswith("out_2c")
+    assert snapshot_filename(base, "2", "30").endswith("out_2_30")
+    assert snapshot_filename(base, "5", 0).endswith("out_5")          # single family
+    assert snapshot_filename(base, "9", 3).endswith("out_9_3")        # missing: numbered form

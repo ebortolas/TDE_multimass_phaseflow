@@ -18,8 +18,9 @@ explicit ``edges`` (:func:`complete_mass_edges`).
 Each family also gets the two loss-cone parameters that Phaseflow needs:
 
 * ``captureMassFraction``: the fraction of the mass of a captured object that
-  is added to the central black hole. It is 0.3 for tidal disruptions and 1
-  for direct captures.
+  is added to the central black hole. It is 0.3 for tidal disruptions
+  (``tde_mass_fraction``, CLI ``--tde-accreted-fraction``) and 1 for direct
+  captures.
 * ``captureRadiusScalingExp``: the exponent ``beta`` in
   ``r_capt ∝ M_bh^beta`` as the black hole grows. It is 1/3 for tidal
   disruptions of MS stars and white dwarfs (``r_t ∝ M_bh^(1/3)``) and 1 for
@@ -47,6 +48,10 @@ MAIN_SEQUENCE, WHITE_DWARF, COMPACT_REMNANT = "MS", "WD", "NS/BH"
 #: Remnant mass [Msun] above which a compact remnant counts as a black hole
 #: rather than a neutron star (also used by the post-processing).
 M_BH_REMNANT_MIN = 3.0
+
+#: Default ``captureMassFraction`` of tidal disruptions (MS stars and white
+#: dwarfs): fraction of the mass of a disrupted star accreted by the black hole.
+TDE_MASS_FRACTION = 0.3
 
 #: Remnant mass [Msun] that separates "low-mass" remnants (neutron stars and
 #: light black holes) from "heavy" stellar black holes, used for the retention
@@ -81,6 +86,10 @@ class MassFamilies:
         Phaseflow ``captureRadiusScalingExp``.
     capture_radius_pc : ndarray or None
         Phaseflow ``captureRadius`` in pc, set by :func:`assign_capture_radii`.
+    retained : ndarray or None
+        Fraction of the objects of each bin kept in the system (the remnant
+        retention fractions; 1 for stars). ``number / retained`` is the number
+        of progenitors. None means 1 everywhere.
     """
 
     m_edges: np.ndarray
@@ -92,6 +101,7 @@ class MassFamilies:
     capture_mass_fraction: np.ndarray
     capture_radius_exponent: np.ndarray
     capture_radius_pc: np.ndarray = field(default=None)
+    retained: np.ndarray = field(default=None)
 
     def __len__(self):
         return len(self.m_initial)
@@ -199,7 +209,7 @@ def complete_mass_edges(edges, mbreaks, m_wd_max=M_WD_MAX, rtol=1e-6):
 
 def generate_families(imf, nbins, mbreak, ms_radius=ms_radius_powerlaw,
                       remnant_mass=None, f_bh=1.0, f_low_mass_remnant=1.0,
-                      m_wd_max=M_WD_MAX, edges=None):
+                      m_wd_max=M_WD_MAX, edges=None, tde_mass_fraction=TDE_MASS_FRACTION):
     """Bin an IMF in initial mass and evolve each bin to a given age.
 
     Parameters
@@ -234,6 +244,11 @@ def generate_families(imf, nbins, mbreak, ms_radius=ms_radius_powerlaw,
         at ``mbreak`` and, if ``mbreak < m_wd_max``, at ``m_wd_max``. Use
         :func:`complete_mass_edges` to add them; here a bin that mixes kinds
         raises a ValueError.
+    tde_mass_fraction : float
+        ``captureMassFraction`` of tidally disrupted objects (MS stars and
+        white dwarfs): the fraction of the mass of a disrupted star that is
+        accreted by the black hole (default 0.3). Direct captures always
+        have 1.
 
     Returns
     -------
@@ -279,14 +294,14 @@ def generate_families(imf, nbins, mbreak, ms_radius=ms_radius_powerlaw,
     mass[ms] = m_ini[ms]
     radius[ms] = ms_radius(m_ini[ms])
     kind[ms] = MAIN_SEQUENCE
-    mcapt[ms] = 0.3
+    mcapt[ms] = tde_mass_fraction
     rexp[ms] = 1.0 / 3.0
 
     # white dwarfs
     mass[wd] = wd_mass(m_ini[wd])
     radius[wd] = wd_radius(mass[wd])
     kind[wd] = WHITE_DWARF
-    mcapt[wd] = 0.3
+    mcapt[wd] = tde_mass_fraction
     rexp[wd] = 1.0 / 3.0          # tidal disruption: r_t ∝ M_bh^(1/3)
 
     # neutron stars and black holes: direct captures
@@ -294,12 +309,15 @@ def generate_families(imf, nbins, mbreak, ms_radius=ms_radius_powerlaw,
     kind[rem] = COMPACT_REMNANT
     mcapt[rem] = 1.0
     rexp[rem] = 1.0
-    number[rem & (mass < M_HEAVY_BH)] *= f_low_mass_remnant
-    number[rem & (mass >= M_HEAVY_BH)] *= f_bh
+    retained = np.ones(len(m_ini))
+    retained[rem & (mass < M_HEAVY_BH)] = f_low_mass_remnant
+    retained[rem & (mass >= M_HEAVY_BH)] = f_bh
+    number = number * retained
 
     return MassFamilies(m_edges=edges, m_initial=m_ini, number=number, mass=mass,
                         radius_rsun=radius, kind=kind.astype(str),
-                        capture_mass_fraction=mcapt, capture_radius_exponent=rexp)
+                        capture_mass_fraction=mcapt, capture_radius_exponent=rexp,
+                        retained=retained)
 
 
 def assign_capture_radii(families, mbh, n_rg=4.0, use_eta_ryu=False, eta_wd=None):
@@ -356,10 +374,11 @@ def save_families(fname, families, fractions, header_lines=()):
     """Write a table of the mass families, for the post-processing.
 
     One row per family, in the order of the ``.ini`` sections, with columns
-    ``i m_lo m_hi m_ini Mstar kind number mass_frac r_capt_pc capt_exp capt_frac``:
+    ``i m_lo m_hi m_ini Mstar kind number mass_frac r_capt_pc capt_exp capt_frac retained``:
     the bin edges and centre in initial mass [Msun], the evolved mass, the
     kind (``MS``, ``WD``, ``NS``, ``BH``), the relative number of objects, the
-    mass fraction, and the capture parameters. Lines starting with ``#`` hold
+    mass fraction, the capture parameters, and the retained fraction of the
+    bin (``number / retained`` is the number of progenitors). Lines starting with ``#`` hold
     ``header_lines`` (e.g. the settings used); a line ``fileOut = <prefix>``
     there links the file to the Phaseflow run, so that the post-processing
     finds it next to the run's log. Read it back with
@@ -369,12 +388,14 @@ def save_families(fname, families, fractions, header_lines=()):
     kind = np.where(f.kind == COMPACT_REMNANT,
                     np.where(f.mass > M_BH_REMNANT_MIN, "BH", "NS"), f.kind)
     rc = f.capture_radius_pc if f.capture_radius_pc is not None else np.full(len(f), np.nan)
+    ret = f.retained if f.retained is not None else np.ones(len(f))
     with open(fname, "w") as out:
         for line in header_lines:
             out.write("# %s\n" % line)
-        out.write("i m_lo m_hi m_ini Mstar kind number mass_frac r_capt_pc capt_exp capt_frac\n")
+        out.write("i m_lo m_hi m_ini Mstar kind number mass_frac r_capt_pc capt_exp capt_frac "
+                  "retained\n")
         for i in range(len(f)):
-            out.write("%d %.10g %.10g %.10g %.10g %s %.10e %.10e %.10e %.10f %.4f\n"
+            out.write("%d %.10g %.10g %.10g %.10g %s %.10e %.10e %.10e %.10f %.4f %.6g\n"
                       % (i, f.m_edges[i], f.m_edges[i + 1], f.m_initial[i], f.mass[i], kind[i],
                          f.number[i], fractions[i], rc[i], f.capture_radius_exponent[i],
-                         f.capture_mass_fraction[i]))
+                         f.capture_mass_fraction[i], ret[i]))

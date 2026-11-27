@@ -9,7 +9,8 @@ The output is the input of ``phaseflow-multimass-ic --density``. Two models:
     the log10 core density (``--log-rho-core``).
 
 ``milky-way``
-    Sersic bulge plus Sersic nuclear star cluster (needs ``agama``), the model
+    Sersic bulge plus Sersic nuclear star cluster (agama if installed, else the
+    local Sersic models of ``densities``), the model
     of Bortolas (2022). By default the radial grid is the one used in that
     paper (and by ``phaseflow-multimass-ic --milky-way``): 400 points from
     ``4 G M_bh / c^2`` (``M_bh = 4e6`` Msun) to 10 kpc.
@@ -22,9 +23,17 @@ Examples::
 """
 
 import argparse
+import os
+import sys
 
 import numpy as np
 
+if __package__ in (None, ""):
+    # run as a script (python phaseflow_multimass/cli_profile.py): make the package importable
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    __package__ = "phaseflow_multimass"
+
+from .cmdline import write_command_file
 from .profiles import (agama_density_function, enclosed_mass, milky_way_density,
                        plummer_cusp_density, save_mass_profile)
 from .units import gravitational_radius_pc
@@ -51,11 +60,15 @@ def build_parser():
     pc.add_argument("--mbh", type=float, required=True, help="BH mass [Msun]")
     pc.add_argument("--gamma", type=float, default=1.75, help="cusp slope")
 
-    mw = sub.add_parser("milky-way", help="Sersic bulge + Sersic NSC (needs agama)",
+    mw = sub.add_parser("milky-way", help="Sersic bulge + Sersic NSC",
                         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     mw.add_argument("--nsc-sersic", type=float, default=None, help="NSC Sersic index (default 2)")
     mw.add_argument("--no-bulge", action="store_true", help="omit the bulge")
     mw.add_argument("--no-nsc", action="store_true", help="omit the NSC")
+    mw.add_argument("--density-backend", choices=("auto", "agama", "local"), default="auto",
+                    help="deproject the Sersic profiles with agama, with the local models of "
+                         "phaseflow_multimass.densities (enclosed mass within 1e-3 of agama), "
+                         "or with agama if installed")
     mw.add_argument("--mbh", type=float, default=4e6,
                     help="BH mass [Msun]; only sets the default --rmin")
     mw.add_argument("--nrg", type=float, default=4.0,
@@ -83,13 +96,18 @@ def main(argv=None):
             header = "Mclus = %e, log10(rho_c) = %e, Mbh = %e" % (mcl, args.log_rho_core, args.mbh)
     else:
         dens = agama_density_function(milky_way_density(
-            args.nsc_sersic, include_bulge=not args.no_bulge, include_nsc=not args.no_nsc))
+            args.nsc_sersic, include_bulge=not args.no_bulge, include_nsc=not args.no_nsc,
+            backend=args.density_backend))
         header = "Milky Way: bulge=%s, NSC=%s (n=%s)" % (not args.no_bulge, not args.no_nsc,
                                                           args.nsc_sersic)
 
     m = enclosed_mass(dens, r)
     save_mass_profile(args.output, r, m, header=header)
     print(f"Wrote {args.output}: {header}; M(<{rmax:g} pc) = {m[-1]:.4e} Msun")
+    cmd_file = write_command_file(os.path.splitext(args.output)[0]
+                                  + "_cmdline_arguments_cli_profile.sh",
+                                  "phaseflow-mass-profile", __file__, argv)
+    print(f"Wrote {cmd_file}")
 
 
 if __name__ == "__main__":

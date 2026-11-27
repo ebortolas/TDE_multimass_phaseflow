@@ -143,6 +143,13 @@ def test_cli_end_to_end(tmp_path, monkeypatch):
     r, mtot = np.loadtxt(tmp_path / "encmass_total.ic", unpack=True)
     msum = sum(np.loadtxt(tmp_path / f"encmass_{i}.ic")[:, 1] for i in range(20))
     np.testing.assert_allclose(msum, mtot, rtol=1e-10)
+    # the command lines are saved as scripts that repeat them
+    for name, cmd in (("phaseflow_cmdline_arguments_cli_ic.sh", "phaseflow-multimass-ic --mbhMass 1e3"),
+                      ("encmass_total_cmdline_arguments_cli_profile.sh",
+                       "phaseflow-mass-profile --npoints 60 plummer-cusp")):
+        lines = (tmp_path / name).read_text().splitlines()
+        assert lines[0] == "#!/bin/sh" and lines[3] == "cd " + str(tmp_path)
+        assert lines[4].startswith(cmd)
 
 
 def test_cli_analytic_density(tmp_path, monkeypatch):
@@ -271,3 +278,48 @@ def test_milky_way_profile_matches_ic_tool(tmp_path, monkeypatch):
     cli_ic.main(["--milky-way", "--nsc-sersic", "3", "--mBreak", "2", "--nbins", "20"])
     cli_profile.main(["-o", "prof.ic", "milky-way", "--nsc-sersic", "3"])
     np.testing.assert_allclose(np.loadtxt("prof.ic"), np.loadtxt("encmass_total.ic"), rtol=1e-12)
+
+
+def test_cli_tde_accreted_fraction(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cli_ic.main(["--density", "Dehnen", "--density-params", "gamma=1", "scaleRadius=2",
+                 "--total-mass", "1e6", "--mbhMass", "100", "--mass-edges", "0.08", "1", "3",
+                 "8.7", "20", "100", "--mBreak", "3", "--tde-accreted-fraction", "0.5",
+                 "--single-mass"])
+    fam = read_mass_families(tmp_path / "phaseflow_standard_families.dat")
+    tde = fam.capt_exp < 0.5                           # MS and WD tidal disruptions
+    assert tde.sum() == 3 and (fam.capt_frac[tde] == 0.5).all()
+    assert (fam.capt_frac[~tde] == 1).all()            # direct captures
+    assert "captureMassFraction=5.00000000000000e-01" in (tmp_path / "phaseflow_singleM1.00R1.00.ini").read_text()
+    with pytest.raises(SystemExit):
+        cli_ic.main(["--tde-accreted-fraction", "1.5", "--no-output"])
+
+
+def test_cli_age_or_mbreak(tmp_path, monkeypatch, capsys):
+    from phaseflow_multimass.stellar_evolution import ms_lifetime_gyr
+    monkeypatch.chdir(tmp_path)
+    base = ["--mbhMass", "100", "--nbins", "12", "--density", "Dehnen",
+            "--density-params", "gamma=1", "scaleRadius=2", "--total-mass", "1e6"]
+    # --age equivalent to --mBreak (same lifetimes)
+    age = ms_lifetime_gyr(3.0) * 1e3
+    cli_ic.main(base + ["--mBreak", "3", "-i", "mb"])
+    cli_ic.main(base + ["--age", repr(age), "-i", "age"])
+    ini = lambda f: [l for l in (tmp_path / f).read_text().splitlines() if "fileOut" not in l]
+    assert ini("mb_standard.ini") == ini("age_standard.ini")
+    fam = read_mass_families(tmp_path / "age_standard_families.dat")
+    header = (tmp_path / "age_standard_families.dat").read_text()
+    assert "mBreak = 3 Msun (age %g Myr, lifetimes fit)" % age in header
+    # mutually exclusive
+    with pytest.raises(SystemExit):
+        cli_ic.main(base + ["--mBreak", "3", "--age", "100", "--no-output"])
+    # default: mBreak = 1.25
+    cli_ic.main(base + ["-i", "default"])
+    assert "mBreak = 1.25 Msun" in (tmp_path / "default_standard_families.dat").read_text()
+    # younger than the most massive star: nothing has evolved
+    cli_ic.main(base + ["--age", "1", "-i", "young"])
+    assert set(read_mass_families(tmp_path / "young_standard_families.dat").kind) == {"MS"}
+    # power-law lifetimes: 10 Gyr m^-2.5 -> 1 Gyr gives 10^(1/2.5) Msun
+    cli_ic.main(base + ["--age", "1000", "--lifetimes", "powerlaw", "-i", "pl"])
+    assert "mBreak = %g Msun" % 10 ** 0.4 in (tmp_path / "pl_standard_families.dat").read_text()
+    with pytest.raises(SystemExit):
+        cli_ic.main(base + ["--age", "-5", "--no-output"])

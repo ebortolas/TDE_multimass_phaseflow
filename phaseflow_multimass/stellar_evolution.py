@@ -265,7 +265,10 @@ class RemnantMassTable:
 
     def __call__(self, m):
         """Return the remnant mass [Msun] for an initial mass ``m`` [Msun] (cubic spline)."""
-        return interpolate.splev(np.asarray(m, dtype=float), self._spline)
+        m = np.asarray(m, dtype=float)
+        if m.size == 0:                 # splev rejects empty input (e.g. no remnant family)
+            return np.zeros_like(m)
+        return interpolate.splev(m, self._spline)
 
 
 def remnant_mass_madau(m):

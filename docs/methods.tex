@@ -1,0 +1,1372 @@
+% Documentation of phaseflow_multimass: initial conditions and analysis of the runs.
+% Compile with:  latexmk -pdf methods.tex   (or pdflatex twice)
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{natbib}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+\usepackage{listings}
+\usepackage{graphicx}
+
+\lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible,
+        frame=single,framerule=0.3pt,backgroundcolor=\color{black!3},
+        xleftmargin=0.5em,xrightmargin=0.5em}
+
+\newcommand{\msun}{\,\mathrm{M}_\odot}
+\newcommand{\rsun}{\,\mathrm{R}_\odot}
+\newcommand{\mbh}{M_\bullet}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\flag}[1]{\texttt{-{}-#1}}
+
+\title{\texttt{phaseflow\_multimass}: multi-mass initial conditions\\
+       and analysis for the Fokker--Planck code Phaseflow}
+\author{E.~Bortolas}
+\date{Documentation of the package}
+
+\emergencystretch=2em
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+We describe how \texttt{phaseflow\_multimass} builds the initial conditions of
+multi-mass Fokker--Planck models of spherical stellar systems around a central
+massive black hole (MBH), to be evolved with \textsc{Phaseflow}
+\citep{Vasiliev2017}. Starting from an initial mass function, the stellar
+population is evolved to a chosen age and split into mass families of
+main-sequence stars, white dwarfs, neutron stars and black holes. Each family
+receives its own stellar mass, radius, tidal-disruption or direct-capture
+radius and loss-cone parameters, and a share of an initial density profile.
+We then describe how the outputs of the runs are turned into rates of tidal
+disruption events and of compact-object captures, including the corrections
+for the stellar evolution that the runs do not follow, and into diagnostics of
+the loss cone and of the density profile.
+The method follows \citet{Bortolas2022}; the Plummer-plus-cusp cluster model and
+an alternative remnant-mass prescription follow \citet{Tang2023}.
+Section~\ref{sec:method} describes the physical model of the initial
+conditions and Section~\ref{sec:analysis} the analysis; the appendices list the
+command-line options, how to set up common cases, and how to analyse a run.
+\end{abstract}
+
+\tableofcontents
+
+%=============================================================================
+\section{Initial conditions}\label{sec:method}
+%=============================================================================
+
+\subsection{Overview}
+
+\textsc{Phaseflow} \citep{Vasiliev2017}, part of the \textsc{Agama} library
+\citep{Vasiliev2019}, solves the orbit-averaged, isotropic Fokker--Planck
+equation for the distribution functions $f_i(h)$ of several stellar
+components (``families'') in the self-consistent potential of the stars and of
+a central MBH, with $h$ the phase volume. Each family $i$ is characterised by
+the mass of its objects, $m_i$ (\code{Mstar}), which sets its relaxation
+behaviour (dynamical friction and mass segregation), and, when a central MBH
+is present, by a capture radius $r_{\mathrm{capt},i}$: the pericentre distance
+below which objects of the family are tidally disrupted (TDEs) or swallowed
+whole (extreme mass-ratio inspirals, EMRIs, and plunges). Stars on orbits
+that bring them inside the capture radius are removed through the loss cone. A
+fraction of their mass is added to the MBH, so the MBH grows during the
+evolution.
+
+A realistic stellar population contains objects with masses spanning more
+than three orders of magnitude and very different fates in the MBH tidal
+field: main-sequence (MS) stars are tidally disrupted (tidal disruption
+events, TDEs), while compact remnants are swallowed whole (extreme mass-ratio
+inspirals or plunges). Since the heaviest objects (stellar black holes)
+dominate mass segregation and the inner density profile even if they are a
+small fraction of the total mass, the population must be modelled as a whole
+\citep{Bortolas2022}. The initial conditions are built in four steps:
+\begin{enumerate}
+  \item draw the initial mass function (IMF) and split it into bins in
+        \emph{initial} (zero-age main sequence) mass
+        (Sects.~\ref{sec:imf}--\ref{sec:bins});
+  \item evolve each bin to the age of the population, turning stars above the
+        turn-off mass into white dwarfs, neutron stars or black holes
+        (Sect.~\ref{sec:evolution});
+  \item assign each family its capture radius and loss-cone parameters
+        (Sect.~\ref{sec:capture});
+  \item give each family a share of the initial density profile
+        (Sect.~\ref{sec:density}).
+\end{enumerate}
+Physics is done in $\mathrm{pc}$, $\msun$ and $\rsun$; quantities are
+converted to code units only when the \textsc{Phaseflow} parameter file
+(\code{.ini}) is written (Sect.~\ref{sec:phaseflow}).
+
+\subsection{Initial mass function}\label{sec:imf}
+
+The IMF is a broken power law,
+\begin{equation}
+  \frac{dN}{dm} \propto m^{-\alpha_k}, \qquad m_k \le m < m_{k+1},
+\end{equation}
+continuous at the break masses and normalised to unity between
+$m_{\min}$ and $m_{\max}$. The default is a \citet{Kroupa2001} IMF with
+$\alpha = 1.3$ for $m < 0.5\msun$ and $\alpha = 2.3$ above, between
+$m_{\min} = 0.07\msun$ and $m_{\max} = 150\msun$. Top-heavy IMFs, as
+suggested for starbursting galactic nuclei, are obtained by replacing the
+high-mass slope with a shallower one (e.g. $\alpha = 1.5$, $1.7$ or $1.9$ in
+\citealt{Bortolas2022}). The number and mass of stars between two masses,
+\begin{equation}
+  N_{ab} = \int_a^b \frac{dN}{dm}\,dm, \qquad
+  M_{ab} = \int_a^b m\,\frac{dN}{dm}\,dm,
+\end{equation}
+are computed analytically, including the case $\alpha = 1$ (or $2$) where the
+integrals become logarithmic.
+
+\subsection{Mass families}\label{sec:bins}
+
+The IMF is split into $N_{\rm bin}$ bins in initial mass, by default
+logarithmically spaced between $m_{\min}$ and $m_{\max}$ ($N_{\rm bin} = 100$).
+Alternatively the bin edges can be given explicitly. Each bin becomes one
+\textsc{Phaseflow} family. Its relative number of objects is the exact IMF
+integral over the bin, $N_i = N_{a_i b_i}$, while its representative initial
+mass is the logarithmic centre
+\begin{equation}
+  m_{\mathrm{ini},i} = \sqrt{a_i b_i}.
+\end{equation}
+The object type, evolved mass and radius of the whole bin are those of
+$m_{\mathrm{ini},i}$ (Sect.~\ref{sec:evolution}).
+
+This midpoint approximation is accurate for narrow bins, such as the default
+ones, but not for wide bins, which should rather be used as groups of narrow
+families in the analysis.\footnote{For 100 logarithmic bins between $0.07$ and
+$150\msun$, $\sqrt{ab}$ differs from the IMF-weighted mean mass of each bin by
+less than $10^{-3}$. In a test with five wide bins, the number of black-hole
+captures was wrong by up to a factor of two, while eight logarithmic sub-bins
+per wide bin converged to within $\sim5$ per cent.}
+
+Because the type of a family is set by its centre, a bin that straddles a
+change of object type is assigned entirely to the type of its centre. With the
+default logarithmic bins the transitions at the turn-off mass $m_{\rm br}$ and
+at $m_{\rm WD,max}$ (Sect.~\ref{sec:evolution}) are therefore resolved only to
+within one bin (a factor $\simeq1.08$ in mass for 100 bins); the bins are not
+modified. When the edges are given explicitly, instead, an edge is required at
+$m_{\rm br}$ and, if $m_{\rm br} < m_{\rm WD,max}$, at $m_{\rm WD,max}$, and
+missing edges are added automatically, so that every bin contains a single
+type of object. No edge is needed between neutron stars and black holes, which
+are treated alike.
+
+\subsection{Stellar evolution}\label{sec:evolution}
+
+\textsc{Phaseflow} does not evolve the stars: the population is assumed to
+have the same age $t_{\rm age}$ for the whole run. The age enters through the
+turn-off (or break) mass $m_{\rm br}$, the initial mass whose lifetime equals
+$t_{\rm age}$. Objects are classified by their initial mass $m$:
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+initial mass & object & evolved mass \\
+\midrule
+$m \le m_{\rm br}$ & main-sequence star & $m$ \\
+$m_{\rm br} < m \le m_{\rm WD,max}$ & white dwarf & $m_{\rm WD}(m)$, Eq.~\eqref{eq:ifmr} \\
+$m > \max(m_{\rm br}, m_{\rm WD,max})$ & neutron star or black hole & $m_{\rm rem}(m)$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+with $m_{\rm WD,max} = 8.7\msun$ by default.
+
+\paragraph{Stellar lifetimes and turn-off mass.}
+The lifetime of a star of initial mass $m$ (in $\msun$) is, by default,
+\begin{equation}\label{eq:lifetime}
+  t_\star(m) = 2.30\,\mathrm{Myr} + 10^{\,0.993 - 3.266\,x + 0.620\,x^2}\ \mathrm{Gyr},
+  \qquad x = \log_{10} m,
+\end{equation}
+a fit that follows the solar-metallicity lifetimes of \citet{Raiteri1996} at
+low masses ($\lesssim2\msun$) and those of the PARSEC tracks
+\citep{Bressan2012}, as tabulated in \textsc{Sevn} \citep{Iorio2023}, at high
+masses, including the minimum lifetime of $\simeq3\,$Myr of the most massive
+stars. The discrepancy with either set is at most $\simeq20$ per cent (around
+$2\msun$, where the two sets differ by about as much). The turn-off mass is
+obtained by inverting Eq.~\eqref{eq:lifetime}, which can be done analytically
+(Fig.~\ref{fig:turnoff}). The power law $t_\star = 10\,\mathrm{Gyr}\,m^{-2.5}$
+used in \citet{Bortolas2022} is less accurate, especially between
+$\sim30\,$Myr and a few Gyr and for massive stars, but remains available to
+reproduce that work.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\textwidth]{figures/turnoff_mass.pdf}
+\caption{Turn-off mass as a function of the age of a population born in a
+single burst: default lifetimes (Eq.~\ref{eq:lifetime}, black), the power law
+of \citet{Bortolas2022} (dotted), \citet{Raiteri1996} (blue) and PARSEC
+(red), at $Z = 0.02$ (solid) and $Z = 0.002$ (dashed).}\label{fig:turnoff}
+\end{figure}
+
+\paragraph{Main-sequence radii.}
+By default the radius of a MS star is the broken power law
+$R/\rsun = m^{0.85}$ for $m \le 1\msun$ and $m^{0.6}$ above
+(appendix~A of \citealt{MSradius2019}). Alternatively, radii can be taken from
+the PARSEC tracks \citep{Bressan2012}, at the first point of each track that
+reaches the end of the main sequence (PARSEC phase $\ge 4$), interpolated
+log-linearly in mass and extended as $R \propto m^{0.85}$ below the lowest
+tabulated mass.
+
+\paragraph{White dwarfs.}
+The white-dwarf mass follows the piecewise-linear initial--final mass relation
+of \citet{Cummings2018}:
+\begin{equation}\label{eq:ifmr}
+  \frac{m_{\rm WD}}{\msun} =
+  \begin{cases}
+    0.0873\,m + 0.476, & 0.87 \le m < 2.8,\\
+    0.181\,m + 0.210,  & 2.8 \le m < 3.65,\\
+    0.0835\,m + 0.565, & 3.65 \le m < 9,
+  \end{cases}
+\end{equation}
+with $m$ in $\msun$; stars below $0.87\msun$ do not leave the main sequence
+within a Hubble time. The relation sets the upper limit $m_{\rm WD,max} < 9\msun$.
+The WD radius follows the mass--radius relation of \citet{Nauenberg1972},
+\begin{equation}
+  \frac{R_{\rm WD}}{\rsun} = 0.011\,\frac{\sqrt{1 - (m_{\rm WD}/M_{\rm Ch})^{4/3}}}
+                               {(m_{\rm WD}/M_{\rm Ch})^{1/3}},
+  \qquad M_{\rm Ch} = 1.4\msun.
+\end{equation}
+
+\paragraph{Neutron stars and black holes.}
+The remnant mass $m_{\rm rem}(m)$ is interpolated (cubic spline) from tables of
+single-star evolution at solar metallicity, giving the final and remnant mass
+as a function of the initial mass. Three tables are provided: the ``delayed'' (default) and
+``rapid'' supernova prescriptions of \citet{Fryer2012}, and the
+\textsc{StarTrack} prescription \citep{Belczynski2008}. The relation is not
+monotonic: with the delayed model, remnant masses range from
+$\simeq1.3\msun$ (neutron stars, $m \lesssim 19\msun$) to $\simeq25\msun$.
+As an alternative, the analytic prescription provided by P.~Madau and used by
+\citet{Tang2023} is, with $m$ in $\msun$,
+\begin{equation}
+  \frac{m_{\rm rem}}{\msun} =
+  \begin{cases}
+    1.4, & m < 16,\\[2pt]
+    \dfrac{0.041\,m^3 - 0.673\,m^2 + 2.18\,m + 0.361}{0.952\,m + 0.15}, & 16 \le m < 27,\\[8pt]
+    \dfrac{0.0563\,m^3 - 1.10\,m^2 + 2.49\,m + 0.318}{0.952\,m + 0.15}, & 27 \le m < 36,\\[8pt]
+    0.952\,m + 1.45, & m \ge 36.
+  \end{cases}
+\end{equation}
+
+\paragraph{Retention of compact remnants.}
+Natal kicks can eject neutron stars and black holes from the system. This is
+modelled with two retention fractions, $f_{\rm low}$ and $f_{\rm BH}$, that
+multiply the number of objects $N_i$ of the remnant families with
+$m_{\rm rem} < 10\msun$ (neutron stars and light black holes, which receive
+the largest kicks) and with $m_{\rm rem} \ge 10\msun$, respectively. The
+ejected remnants are simply absent from the system: the mass fractions
+(Sect.~\ref{sec:density}) are computed after the retention. By default
+$f_{\rm low} = f_{\rm BH} = 1$, i.e. all remnants are retained.
+
+\subsection{Capture radii and loss-cone parameters}\label{sec:capture}
+
+\textsc{Phaseflow} removes a star when its pericentre falls inside the capture
+radius of its family, and adds a fraction \code{captureMassFraction} of its
+mass to the MBH. As the MBH grows, the capture radius scales as
+$r_{\rm capt} \propto \mbh^{\beta}$, with $\beta$ = \code{captureRadiusScalingExp}.
+
+An object of mass $m$ and radius $R$ is tidally disrupted at the tidal radius
+\citep{Hills1975,Rees1988}
+\begin{equation}
+  r_{\rm t} = \eta\,\left(\frac{\mbh}{m}\right)^{1/3} R,
+\end{equation}
+unless this is smaller than the direct-capture radius
+$r_{\rm dc} = n_{\rm g}\,G\mbh/c^2$ ($n_{\rm g} = 4$ by default), in which case
+it is swallowed whole. The form factor is $\eta = 1$ by default. Optionally,
+MS stars use the fit of \citet{Ryu2020} to relativistic hydrodynamical
+disruptions,
+\begin{equation}
+  \eta = \left[0.80 + 0.26\left(\frac{\mbh}{10^6\msun}\right)^{1/2}\right]
+         \frac{1.47 + \exp[(m/\msun - 0.669)/0.137]}
+              {1 + 2.34\,\exp[(m/\msun - 0.669)/0.137]},
+\end{equation}
+and white dwarfs $\eta = 0.85$. The family parameters are then:
+\begin{itemize}
+  \item \emph{MS stars disrupted outside $r_{\rm dc}$ (TDEs):}
+        $r_{\rm capt} = r_{\rm t}$, \code{captureMassFraction} $=0.3$ (the
+        fraction of the debris assumed to be accreted; option
+        \flag{tde-accreted-fraction}), $\beta = 1/3$
+        (since $r_{\rm t} \propto \mbh^{1/3}$);
+  \item \emph{white dwarfs disrupted outside $r_{\rm dc}$} (only around
+        light black holes, $\mbh \lesssim 10^5\msun$):
+        $r_{\rm capt} = r_{\rm t}$, \code{captureMassFraction} $=0.3$,
+        $\beta = 1/3$, as for MS stars;
+  \item \emph{neutron stars, black holes, and any object with
+        $r_{\rm t} \le r_{\rm dc}$ (direct captures):}
+        $r_{\rm capt} = r_{\rm dc}$, \code{captureMassFraction} $=1$,
+        $\beta = 1$ (since $r_{\rm dc} \propto \mbh$).
+\end{itemize}
+Since $\beta$ does not identify the type of object (MS stars and white dwarfs
+can both have $\beta = 1/3$), the type of every family is saved in a separate
+table written with the initial conditions (App.~\ref{app:bins}), which the
+analysis uses to separate main-sequence TDEs from white-dwarf, neutron-star
+and black-hole events. In \citet{Bortolas2022}, white dwarfs had $\beta = 1$
+and families were classified by $\beta$ alone.
+
+\subsection{Initial density profile}\label{sec:density}
+
+All families start with the same density profile, scaled by their mass
+fraction, i.e.\ the initial conditions are unsegregated and mass segregation
+develops during the run. The mass fraction of family $i$ is
+\begin{equation}
+  \phi_i = \frac{N_i m_i}{\sum_j N_j m_j},
+\end{equation}
+with $m_i$ the evolved mass (so mass lost through stellar evolution is not in
+the system), and the total mass of the stars equals that of the profile.
+Alternatively, populations of different ages can be compared at a fixed
+\emph{number} of objects rather than at fixed mass: the denominator is then
+replaced by the same sum for a reference population with turn-off mass
+$m_{\rm br,ref}$ (same IMF and bins). The profile mass then corresponds to the
+reference population, and an older population (with $m_{\rm br} < m_{\rm br,ref}$)
+contains the same objects but less mass, $\sum_i \phi_i < 1$, because of
+stellar mass loss. \citet{Bortolas2022} used $m_{\rm br,ref} = 1\msun$. The
+profile is given in one of two ways.
+
+\paragraph{Tabulated enclosed mass.}
+A table of the total enclosed mass $M(<r)$ is split into one table per family,
+$M_i(<r) = \phi_i\,M(<r)$, which \textsc{Phaseflow} reads directly. Two models
+can be generated with the package:
+\begin{itemize}
+  \item a Milky-Way-like nucleus \citep{Bortolas2022}: a \citet{Sersic1968}
+        bulge with $M = 9.1\times10^9\msun$, scale radius $1040\,$pc and index
+        $n = 1.3$, plus a S\'ersic nuclear star cluster with
+        $M = 4\times10^7\msun$, scale radius $6\,$pc and $n = 2$
+        ($n = 2$, $3$ and $5$ were explored in \citealt{Bortolas2022}),
+        tabulated at 400 radii from $4\,G\mbh/c^2$ ($\mbh = 4\times10^6\msun$)
+        to $10\,$kpc;
+  \item a \citet{Plummer1911} cluster with a central cusp around an
+        intermediate-mass black hole \citep{Tang2023},
+        \begin{equation}
+          \rho(r) = \frac{\rho_c}{(1 + r^2/a^2)^{5/2}}
+                  + \rho_c\left(\frac{R_i}{r}\right)^{\gamma} e^{-r^2/a^2},
+        \end{equation}
+        with core density $\rho_c = 1.7\times10^3\,(M/10^5\msun)^2\msun\,\mathrm{pc}^{-3}$,
+        Plummer radius $a = (3M/4\pi\rho_c)^{1/3}$, cusp radius
+        $R_i = [(3-\gamma)/(6-\gamma)]^{1/3}(\mbh/M)^{1/3}a$ and
+        $\gamma = 7/4$ \citep{BahcallWolf1976} by default.
+\end{itemize}
+
+\paragraph{Analytic profiles.}
+Any density model known to \textsc{Agama}, such as \citet{Dehnen1993},
+Plummer, S\'ersic, King, Spheroid or Nuker profiles, can be given by name with
+its parameters. Each family section then contains the same profile and
+parameters with mass $\phi_i M_{\rm tot}$. The name and parameters are checked
+before the files are written (Sect.~\ref{sec:noagama}).
+
+\paragraph{Density models without \textsc{Agama}.}\label{sec:noagama}
+\textsc{Agama} is used, if installed, to compute the density of the Milky Way
+model and to check analytic profiles. The package also contains its own
+versions of the Dehnen, Plummer, Spheroid (double power law with an optional
+exponential cutoff) and S\'ersic models, with the same definitions, parameter
+names, defaults and checks as \textsc{Agama}, which are used when it is not
+installed (or with \flag{density-backend} \code{local}). The first three are
+analytic. The S\'ersic density is the spherical deprojection of
+$\Sigma(R)=\Sigma_0\exp[-b(R/R_{\rm e})^{1/n}]$, with $b$ such that
+$R_{\rm e}$ contains half of the projected mass,
+\begin{equation}
+  \rho(r) = \frac{\Sigma_0\,b}{\pi n R_{\rm e}}\,s^{(1-n)/n}
+  \int_0^\infty (\cosh x)^{1/n-1}\exp\!\left[-b\,s^{1/n}(\cosh x)^{1/n}\right]dx,
+  \qquad s = r/R_{\rm e},
+\end{equation}
+the form used by \textsc{Agama}. \textsc{Agama} tabulates it at 32 radii and
+interpolates in log--log; the local code tabulates it at 1500 radii, and
+matches the direct Abel integral to $10^{-6}$. The enclosed mass of the
+Milky Way model computed in the two ways differs by less than $10^{-3}$
+(less than $3\times10^{-4}$ for $n_{\rm NSC}\le3$), the error of the
+\textsc{Agama} interpolation. Other \textsc{Agama} models (e.g.\ King, Nuker,
+NFW) are written to the \code{.ini} file without a check when
+\textsc{Agama} is missing.
+
+With a central black hole, the profile must be steep enough inside the
+influence radius. \textsc{Phaseflow} builds the initial isotropic distribution
+function by Eddington inversion. If the density goes as $\rho\propto r^{-\gamma}$
+in the potential of the black hole, the result is $f(E)\propto|E|^{\gamma-3/2}$,
+which is positive only for $\gamma>1/2$; for $\gamma<1/2$ the inversion gives a
+negative distribution function at large binding energies \citep{Tremaine1994}.
+Cored models (King, Plummer, Dehnen or Spheroid profiles with $\gamma<1/2$,
+S\'ersic profiles with small index) therefore do not give valid initial
+conditions with a black hole. Use a cusp with $\gamma\ge1/2$ around the black
+hole, e.g.\ a Dehnen model with $\gamma=1$ for a star cluster.
+
+\subsection{\textsc{Phaseflow} parameters}\label{sec:phaseflow}
+
+Code units have $G = 1$, length unit $1\,$pc and mass unit $1\msun$ by
+default, so the time unit is $\simeq14.92\,$Myr. The global section of the
+parameter file switches on the initial MBH, self-gravity with a potential
+updated in time, the loss cone, and the Chang--Cooper discretisation
+(\code{method=2}). \textsc{Phaseflow} uses a single Coulomb logarithm
+$\ln\Lambda$. By default
+\begin{equation}
+  \ln\Lambda = \ln\left(0.4\,\frac{\mbh}{\langle m\rangle}\right),
+  \qquad \langle m \rangle = \frac{\sum_i N_i m_i}{\sum_i N_i},
+\end{equation}
+appropriate when the MBH dominates the region that feeds the loss cone, as in
+galactic nuclei. In star clusters where the black hole is light compared with
+the cluster, relaxation is set by the cluster itself and $\ln(\gamma N)$ is
+more appropriate, with $N$ the number of stars, $\gamma \simeq 0.11$ for equal
+masses and $\gamma \simeq 0.02$ for a multi-mass population
+\citep{GierszHeggie1994,GierszHeggie1996}; this value can be set by hand.
+On request (\flag{single-mass}), a comparison model with a single family of
+$1\msun$, $1\rsun$ stars (and $\ln\Lambda = \ln(0.4\,\mbh/\msun)$) is also
+written.
+
+%=============================================================================
+\section{Analysis of the runs}\label{sec:analysis}
+%=============================================================================
+
+\subsection{Loss cone in \textsc{Phaseflow}}\label{sec:losscone}
+
+The analysis relies on how \textsc{Phaseflow} removes stars, which we summarise
+from \citet{Vasiliev2017}. The distribution function $f_i(h)$ of family $i$ is
+a mass density per unit phase volume $h$ (so that $\int f_i\,dh = M_i$, the
+mass of the family), evolved by the orbit-averaged Fokker--Planck equation in
+energy with a loss term,
+\begin{equation}
+  \frac{\partial f_i}{\partial t} = -\frac{\partial \mathcal{F}_i}{\partial h}
+  - \nu_i(h)\,f_i ,
+\end{equation}
+where $\mathcal{F}_i$ is the flux in phase volume (advection proportional to
+$m_i$, diffusion common to all families). Captures happen at pericentres below
+$r_{{\rm capt},i}$, i.e.\ at angular momenta below
+$L_{{\rm lc},i}^2 = 2G\mbh r_{{\rm capt},i}$, a process that cannot be described
+exactly by an equation averaged over angular momentum. Following
+\citet{CohnKulsrud1978}, the loss term is the steady-state flux into the loss
+cone, set by the diffusion in angular momentum. At each energy, define the
+size of the loss cone and the loss-cone filling parameter
+\begin{equation}\label{eq:q}
+  \mathcal{R}_{{\rm lc},i}(E) = \frac{2G\mbh r_{{\rm capt},i}}{L_{\rm circ}^2(E)}, \qquad
+  q_i(E) = \frac{\mu(E)\,T_{\rm rad}(E)}{\mathcal{R}_{{\rm lc},i}(E)},
+\end{equation}
+where $L_{\rm circ}(E)$ is the angular momentum of the circular orbit,
+$T_{\rm rad}(E)$ the radial period, and $\mu(E)$ the orbit-averaged diffusion
+coefficient in $\mathcal{R} = L^2/L_{\rm circ}^2$ near $\mathcal{R} = 0$,
+\begin{equation}\label{eq:mu}
+  \mu(E) = \frac{8\pi^2}{g(E)} \int_0^{r_{\max}(E)}
+  \frac{\langle \Delta v_\perp^2\rangle\, r^2\,dr}{\sqrt{2[E-\Phi(r)]}},
+  \qquad \langle \Delta v_\perp^2\rangle \propto \ln\Lambda \sum_j m_j\,[\ldots f_j \ldots],
+\end{equation}
+with $g = dh/dE$ \citep[eqs.~13c--e of][]{Vasiliev2017}. The diffusion
+coefficient is the same for all families and is a sum over the families of
+$m_j$ times a functional of $f_j$: heavy objects dominate it in proportion to
+their share of $\sum_j m_j f_j$. The quantity $q$ compares the change of
+angular momentum per orbit with the size of the loss cone: for $q \ll 1$
+(empty loss cone, typically at high binding energies) stars diffuse slowly into
+the loss cone and are destroyed at the first pericentre passage, and the flux
+depends only logarithmically on $r_{\rm capt}$; for $q \gg 1$ (full loss cone,
+at low binding energies) stars jump in and out of the loss cone within one
+orbit, the loss cone is populated as the rest of phase space, and the flux is
+$\propto r_{\rm capt}$ \citep{LightmanShapiro1977,Merritt2013}. The loss rate
+implemented in \textsc{Phaseflow} is
+\begin{equation}\label{eq:nu}
+  \nu_i(E) = \frac{\mu(E)}{(\alpha_i - 1)(1-\mathcal{R}_{{\rm lc},i}) - \ln \mathcal{R}_{{\rm lc},i}},
+  \qquad \alpha_i = \left(q_i^2 + q_i^4\right)^{1/4},
+\end{equation}
+which interpolates between the two regimes \citep[eq.~14 of][]{Vasiliev2017};
+where $\mathcal{R}_{{\rm lc},i} \ge 1$ all orbits of that energy are inside the
+loss cone and are emptied. A fraction \code{captureMassFraction} of the mass
+removed is added to $\mbh$, and $r_{{\rm capt},i} \propto \mbh^{\beta_i}$ is
+updated accordingly (Sect.~\ref{sec:capture}).
+
+This treatment assumes a spherical, isotropic system, the steady-state
+profile of the distribution function in angular momentum (reached after a
+small fraction of the relaxation time; the flux at earlier times depends on the
+initial anisotropy, e.g.\ \citealt{WangMerritt2004,LezhninVasiliev2015}),
+and non-resonant two-body relaxation: resonant relaxation is neglected, whose
+net effect on the loss-cone flux is moderate \citep{Merritt2015}, and so is
+the faster refilling in non-spherical nuclei \citep{VasilievMerritt2013}. In
+our set-up gravitational-wave losses are not included (\textsc{Phaseflow}
+parameter \code{speedOfLight} unset). In the most common configurations, the
+loss of stars into the MBH has little effect on the global evolution, which is
+driven by energy relaxation and by the MBH acting as a heat source
+\citep{Vasiliev2017}. There can be exceptions, e.g.\ a light MBH that grows by a
+large factor over the run, mostly by swallowing segregated stellar black holes,
+so that the mass it accretes is comparable to the stellar mass within its
+influence radius.
+
+\subsection{Events and rates}\label{sec:rates}
+
+For every family, the \textsc{Phaseflow} log records the cumulative mass
+removed from the system, $M_{{\rm sink},i}(t) \le 0$: the mass drained through
+the loss cone plus the mass flowing through the absorbing inner boundary of the
+grid. It does not depend on \code{captureMassFraction}, which only sets how
+much of it goes into the MBH. The cumulative number of events of family $i$ is
+therefore
+\begin{equation}
+  N_i(t) = -\frac{M_{{\rm sink},i}(t)}{m_i},
+\end{equation}
+and a rate is its time derivative, computed by finite differences on the
+sampling of the log, or as $\Delta N/\Delta t$ over a time window to reduce
+the noise \citep[e.g.\ the early and late mean rates of][Table~1]{Bortolas2022}.
+Times are converted from code units with the exact unit
+$T_0 = (\mathrm{pc}^3/G\msun)^{1/2} \simeq 14.92\,$Myr.\footnote{The original
+analysis of \citet{Bortolas2022} used the rounded value $15\,$Myr, i.e.\ times
+$0.5$ per cent longer.}
+
+\paragraph{Classification.} Each family contributes to one class of events,
+according to its type in the families table written with the initial
+conditions (App.~\ref{app:bins}):
+\begin{itemize}
+  \item \emph{tidal disruption events}: main-sequence families that are tidally
+        disrupted ($\beta = 1/3$, i.e.\ $r_{\rm t} > r_{\rm dc}$);
+  \item \emph{compact-object captures}: black holes, neutron stars, and
+        ``light'' objects, i.e.\ white dwarfs and main-sequence stars swallowed
+        whole ($r_{\rm t} \le r_{\rm dc}$). They can be selected separately.
+\end{itemize}
+Compact objects are captured at $r_{\rm dc} = 4G\mbh/c^2$, i.e.\ we count the
+objects scattered onto plunging orbits; without gravitational-wave losses the
+code does not separate extreme mass-ratio inspirals from direct plunges.
+White dwarfs disrupted around light black holes ($\beta = 1/3$) are counted
+with the compact objects, not as TDEs.\footnote{Runs without a families table
+(made before this table was introduced, including those of
+\citealt{Bortolas2022}) are classified by $\beta$ alone ($\beta < 0.5$: TDE),
+which was correct for them because white dwarfs had $\beta = 1$.}
+
+\subsection{Corrections for stellar evolution}\label{sec:corrections}
+
+The mass families are fixed during a run: their masses, radii and types are
+those of a population of age $t_\star(m_{\rm br})$, the lifetime of a star of
+mass $m_{\rm br}$ (Sect.~\ref{sec:evolution}). The dynamics of the run is thus
+that of a population of this age, which is a fair approximation once the
+massive stars have turned into remnants, since the mass budget of the heavy
+objects that drive mass segregation is then set. The TDE count, instead,
+depends directly on which stars are on the main sequence. Following
+\citet{Bortolas2022}, we interpret the simulation time as the age of a
+population born in a single burst at $t = 0$, and correct the counts after the
+run with the turn-off mass $m_{\rm to}(t)$ of the lifetime prescription
+(Sect.~\ref{sec:evolution}); the same prescription should be used for the
+initial conditions and for the analysis.
+\begin{enumerate}
+  \item \emph{Late times.} A main-sequence family of mass $m_i$ stops producing
+        TDEs when it leaves the main sequence:
+        \begin{equation}
+          N_i^{\rm corr}(t) = N_i\big(\min[t,\,t_\star(m_i)]\big).
+        \end{equation}
+        Giants are neglected: their low-density envelopes give fainter events
+        and the giant phase is short \citep{Bortolas2022}.
+  \item \emph{Early times.} A remnant family $k$, of initial mass $m_{{\rm ini},k}$,
+        was made of main-sequence stars until $t_\star(m_{{\rm ini},k})$, which
+        the run does not capture as TDEs. Their TDEs are estimated from a
+        reference main-sequence family, the most massive one that is tidally
+        disrupted, scaled by the number of objects:
+        \begin{equation}
+          N_k^{\rm corr}(t) = \frac{n_k}{n_{\rm ref}}\,
+          N_{\rm ref}\big(\min[t,\,t_\star(m_{{\rm ini},k})]\big),
+          \qquad
+          n_k = \frac{M_k(0)}{m_k\,f_{{\rm ret},k}}, \quad
+          n_{\rm ref} = \frac{M_{\rm ref}(0)}{m_{\rm ref}},
+        \end{equation}
+        where $f_{{\rm ret},k}$ is the retained fraction of the remnants
+        (Sect.~\ref{sec:evolution}), since the progenitors of ejected remnants
+        were in the system before the supernova.
+\end{enumerate}
+These corrections changed the rates of \citet{Bortolas2022} by a few per cent,
+and by up to 25 per cent for the most top-heavy IMF; that work also checked
+that the choice of $m_{\rm br}$ does not affect the results significantly.
+The early-time estimate neglects that massive stars are larger, which in the
+full loss-cone regime ($N \propto r_{\rm t}$) would increase their rates, and
+that during their lifetime they segregate as stars of their initial, not
+remnant, mass. The dynamical effect of stellar mass loss (the system loses mass
+as its stars evolve) is not modelled.
+
+\subsection{Loss-cone diagnostics}\label{sec:lcdiag}
+
+Each snapshot holds, for every family and as a function of energy, the
+quantities needed to reconstruct the loss-cone terms of
+Sect.~\ref{sec:losscone}: $f_i$, $h$, $T_{\rm rad}$, $L_{\rm circ}$, a column
+$D_i = M_i\,\mu_i/(m_i \ln\Lambda)$ with $\mu_i$ the contribution of family $i$
+to eq.~(\ref{eq:mu}), and the drain time $1/\nu_i$ (column \code{Aux}). The
+package computes
+\begin{itemize}
+  \item the diffusion coefficient,
+        $\mu = \ln\Lambda \sum_i m_i D_i / M_i(t)$, with $M_i(t)$ the mass of
+        the family in the same snapshot. With the radial period and the current
+        $\mbh$ and $r_{{\rm capt},i}$, this gives $q_i(E)$ (eq.~\ref{eq:q}),
+        which in the runs we checked agrees with the value used by
+        \textsc{Phaseflow} to about 1 per cent.\footnote{The original analysis,
+        used in \citet{Bortolas2022}, divided by the initial mass of the family,
+        $M_i(0)$. This underestimates $\mu$ and $q$ by $M_i(t)/M_i(0)$, which
+        was below $10^{-3}$ in a Milky-Way nuclear-cluster run we checked but
+        reaches tens of per cent in star clusters that lose mass. The old normalisation can
+        still be selected.}
+        The value of $q$ where the TDE flux peaks tells whether the events
+        come from the empty or the full loss cone; in \citet{Bortolas2022} it
+        was $q \approx 2$--$20$, i.e.\ most TDEs came from the full loss cone,
+        which makes the rates sensitive to $r_{\rm t}$.
+  \item the loss-cone flux per unit phase volume, $\nu_i f_i$, summed over a
+        group of families (e.g.\ the TDE families), in mass or, divided by
+        $m_i$, in number, and per logarithmic interval of $h$,
+        $h\,\nu_i f_i\,\Delta\ln h$. Its integral over $h$ reproduces
+        $-dM_{{\rm sink},i}/dt$ to within 5--20 per cent (\textsc{Phaseflow}
+        applies the sink to the finite-element representation of $f_i$), so it
+        is used to locate the source of the events, while rates are taken from
+        the log. Snapshots tabulate each energy $E$ at the radius $r$ where
+        $\Phi(r) = E$ (the apocentre of a radial orbit of that energy), so the
+        flux can be plotted against $r$ and its maximum, the radius from which
+        most events originate, compared with the density profile
+        \citep[Fig.~2 of][Fig.~4 of \citealt{Tang2023}]{Bortolas2022}.
+\end{itemize}
+
+\subsection{Density profiles and comparison runs}\label{sec:profiles}
+
+Density and enclosed-mass profiles are summed over groups of families (e.g.\
+main-sequence stars, black holes, all objects) to follow the growth of the cusp,
+mass segregation and the late expansion driven by the MBH as a heat source
+\citep{Vasiliev2017,Bortolas2022,Tang2023}. Logarithmic slopes measured between
+two radii can be compared with the $r^{-7/4}$ cusp of \citet{BahcallWolf1976}
+and its multi-mass generalisations \citep{BahcallWolf1977,AlexanderHopman2009}.
+The effect of the mass function is measured by dividing the rates of a
+multi-mass run by those of a single-mass run with the same density profile
+(\flag{single-mass}, Sect.~\ref{sec:phaseflow}), interpolating both in log--log
+space since they are sampled at different times; \citet{Bortolas2022} also
+compares this ratio with a static estimate based on the moments of the mass
+function \citep[see also][]{MagorrianTremaine1999,StoneMetzger2016,Kochanek2016}.
+
+%=============================================================================
+\appendix
+\section{Command-line options}\label{app:options}
+%=============================================================================
+
+Initial conditions are written by \code{phaseflow-multimass-ic}; total
+enclosed-mass tables by \code{phaseflow-mass-profile}. Without installing the
+package, both run from the repository root as
+\begin{lstlisting}
+python -m phaseflow_multimass.cli_ic ...
+python -m phaseflow_multimass.cli_profile ...
+\end{lstlisting}
+All masses are in $\msun$, radii in pc, times in Gyr unless stated otherwise.
+
+\subsection{\texttt{phaseflow-multimass-ic}}
+
+{\small
+\begin{longtable}{>{\raggedright\arraybackslash}p{5.0cm}>{\raggedright\arraybackslash}p{7.2cm}>{\raggedright\arraybackslash}p{2.4cm}}
+\toprule
+option & meaning & default \\
+\midrule
+\endhead
+\multicolumn{3}{l}{\emph{Black hole and loss cone}} \\
+\flag{mbhMass} $M$ & initial MBH mass & $4\times10^6$ \\
+\flag{nrg} $n$ & direct-capture radius in units of $G\mbh/c^2$ & 4 \\
+\flag{tde-accreted-fraction} $F$ & \code{captureMassFraction} of tidal disruptions (MS stars and WDs, also in the single-mass run); direct captures always have 1 & 0.3 \\
+\flag{eta-ryu} & use the \citet{Ryu2020} $\eta$ for MS stars and $\eta=0.85$ for WDs & off \\
+\midrule
+\multicolumn{3}{l}{\emph{Stellar population}} \\
+\flag{nbins} $N$ & number of logarithmic bins (families); transitions resolved to within one bin & 100 \\
+\flag{mMin}, \flag{mMax} & IMF mass range & 0.07, 150 \\
+\flag{mass-edges} $m_0 \dots m_N$ & explicit bin edges in initial mass, instead of \flag{nbins}/\flag{mMin}/\flag{mMax}; first and last edge set the IMF range (App.~\ref{app:bins}) & off \\
+\flag{mBreak} $m_{\rm br}$ & turn-off mass, i.e.\ the age of the population (App.~\ref{app:age}) & 1.25 \\
+\flag{age} \textit{Myr} & age of the population, instead of \flag{mBreak} (mutually exclusive); $m_{\rm br}$ is its turn-off mass & -- \\
+\flag{lifetimes} & lifetimes used with \flag{age}: \code{fit} (Eq.~\ref{eq:lifetime}) or \code{powerlaw} & \code{fit} \\
+\flag{m-wd-max} $m$ & largest initial mass that forms a WD ($<9$) & 8.7 \\
+\flag{top-heavy} $\alpha$ & IMF slope above \flag{top-heavy-m-change} (Kroupa if absent) & off \\
+\flag{top-heavy-m-change} $m$ & mass where the IMF slope changes & 0.5 \\
+\flag{radius-bressan} \textit{DIR} & MS radii from the PARSEC tracks in \textit{DIR} & power law \\
+\flag{remnant-table} \textit{T} & remnant masses: \code{delayed}, \code{rapid}, \code{startrack} or a file & \code{delayed} \\
+\flag{madau-mf} & use the Madau remnant prescription instead of a table & off \\
+\flag{bh-fraction} $f$ & fraction $f_{\rm BH}$ of black holes with $m_{\rm rem} \ge 10$ kept in the system (the rest are lost to natal kicks; Sect.~\ref{sec:evolution}) & 1 \\
+\flag{low-mass-remn-fraction} $f$ & same, $f_{\rm low}$, for NSs and BHs with $m_{\rm rem} < 10$ & 1 \\
+\flag{fixed-nob-mass} $m_{\rm br,ref}$ & compare ages at fixed number of objects: the profile mass is that of a reference population with turn-off mass $m_{\rm br,ref}$ (Sect.~\ref{sec:density}; App.~\ref{app:other}) & off (fixed mass) \\
+\midrule
+\multicolumn{3}{l}{\emph{Density profile} (App.~\ref{app:density})} \\
+\flag{density} \textit{FILE or NAME} & enclosed-mass table, or an \textsc{Agama} profile name (alias \flag{mass-profile}) & \code{encmass\_}\allowbreak\code{total.ic} \\
+\flag{density-params} \textit{K=V \dots} & parameters of an analytic profile, in code units & -- \\
+\flag{total-mass} $M$ & total stellar mass of an analytic profile & -- \\
+\flag{milky-way} & build the Milky Way bulge + NSC table of \citet{Bortolas2022}; identical to \code{phaseflow-mass-profile milky-way} with its defaults & off \\
+\flag{nsc-sersic} $n$ & S\'ersic index of the Milky Way NSC (alias \flag{compact-nsc}) & 2 \\
+\flag{density-backend} & density models from \textsc{Agama}, from the local code (\code{local}, Sect.~\ref{sec:noagama}) or \code{auto} (\textsc{Agama} if installed) & \code{auto} \\
+\midrule
+\multicolumn{3}{l}{\emph{\textsc{Phaseflow} run}} \\
+\flag{tTotal}, \flag{tOutput} & run length and interval between snapshots & 14, 0.05 \\
+\flag{eps-integration} & accuracy parameter of the time integration & $10^{-4}$ \\
+\flag{gridSizeDF} & number of grid points in phase volume & 400 \\
+\flag{coulomb-log} $\ln\Lambda$ & Coulomb logarithm for both runs (Sect.~\ref{sec:phaseflow}) & $\ln(0.4\mbh/\langle m\rangle)$ \\
+\flag{l0}, \flag{m0} & code length and mass units & 1\,pc, $1\msun$ \\
+\midrule
+\multicolumn{3}{l}{\emph{Output}} \\
+\code{-i} \textit{PREFIX} & prefix of the \code{.ini} files & \code{phaseflow} \\
+\code{-o} \textit{PREFIX} & prefix of the \textsc{Phaseflow} output files & \code{output} \\
+\flag{single-mass} & also write the single-mass comparison run & off \\
+\flag{no-output} & write no files (print the families only) & off \\
+\flag{make-plot} & save diagnostic plots \code{ic\_*.png} & off \\
+\bottomrule
+\end{longtable}
+}
+
+\subsection{\texttt{phaseflow-mass-profile}}
+
+{\small
+\begin{longtable}{>{\raggedright\arraybackslash}p{5.0cm}>{\raggedright\arraybackslash}p{7.2cm}>{\raggedright\arraybackslash}p{2.4cm}}
+\toprule
+option & meaning & default \\
+\midrule
+\endhead
+\code{-o} \textit{FILE} & output table & \code{encmass\_}\allowbreak\code{total.ic} \\
+\flag{rmin}, \flag{rmax}, \flag{npoints} & radial grid & see below \\
+\midrule
+\multicolumn{3}{l}{\code{plummer-cusp} subcommand} \\
+\flag{mcluster} $M$ \emph{or} \flag{log-rho-core} & cluster mass, or $\log_{10}\rho_c$ [$\msun\,\mathrm{pc}^{-3}$] & -- \\
+\flag{mbh} $M$ & MBH mass & -- \\
+\flag{gamma} $\gamma$ & slope of the cusp & 1.75 \\
+ & default grid: $10^{-8}$ to $100\,$pc, 500 points & \\
+\midrule
+\multicolumn{3}{l}{\code{milky-way} subcommand (\flag{density-backend} as above)} \\
+\flag{nsc-sersic} $n$ & S\'ersic index of the NSC & 2 \\
+\flag{no-bulge}, \flag{no-nsc} & omit one component & off \\
+\flag{mbh} $M$, \flag{nrg} $n$ & set the default \flag{rmin} $= n\,G M/c^2$ & $4\times10^6$, 4 \\
+ & default grid: \flag{rmin} to $10^4\,$pc, 400 points, as in \citet{Bortolas2022} & \\
+\bottomrule
+\end{longtable}
+}
+
+%-----------------------------------------------------------------------------
+\section{How to set up common cases}\label{app:howto}
+%-----------------------------------------------------------------------------
+
+\subsection{Age of the population}\label{app:age}
+
+The population is given either by its turn-off mass, \flag{mBreak}, or by its
+age, \flag{age} (in Myr; the two options are mutually exclusive). With
+\flag{age}, $m_{\rm br}$ is the turn-off mass at that age, with the default
+lifetimes (Eq.~\ref{eq:lifetime}) or, with \flag{lifetimes} \code{powerlaw},
+the power law of \citet{Bortolas2022}; an age shorter than the lifetime of
+the most massive star (${\simeq}3\,$Myr) gives a population of
+main-sequence stars only. For example, a population of $260\,$Myr:
+\begin{lstlisting}
+phaseflow-multimass-ic --age 260 ...     # mBreak = 3.47 Msun
+\end{lstlisting}
+Both $m_{\rm br}$ and the age are printed and written in the header of the
+families table. The conversion can also be done in Python:
+\begin{lstlisting}[language=Python]
+from phaseflow_multimass.stellar_evolution import turnoff_mass
+turnoff_mass(1.0)               # 2.11 Msun at 1 Gyr
+turnoff_mass(1.0, "powerlaw")   # 2.51 Msun, as in Bortolas (2022)
+\end{lstlisting}
+Since the stars are not evolved during the run, a common choice is the
+turn-off mass at the \emph{end} of the run (initial age plus \flag{tTotal}),
+so that every object that becomes a remnant during the run is already a
+remnant dynamically; TDEs from progenitors still on the main sequence early
+on are then recovered in the post-processing.
+
+\subsection{Mass bins}\label{app:bins}
+
+Logarithmic bins (default):
+\begin{lstlisting}
+phaseflow-multimass-ic --nbins 100 --mMin 0.07 --mMax 150 --mBreak 2
+\end{lstlisting}
+Explicit edges:
+\begin{lstlisting}
+phaseflow-multimass-ic --mBreak 1 --mass-edges 0.05 1 5 20 100
+#  WARNING: ... added: 8.7  ->  bins 0.05-1-5-8.7-20-100
+\end{lstlisting}
+An edge is required at \flag{mBreak} and, if \flag{mBreak} is below it, at
+\flag{m-wd-max}; missing edges are added with a warning, so choose the edges
+such that the added ones do not create very narrow bins. Edges are added
+\emph{only} with \flag{mass-edges}: the logarithmic bins of \flag{nbins} are
+never modified, and a bin containing a transition takes the type of its
+centre. Remember that wide
+bins are inaccurate (Sect.~\ref{sec:bins}): prefer many narrow bins and group
+them in the analysis. In both cases the file
+\code{<prefix>\_standard\_families.dat} lists, for every family in the order of
+the \code{.ini} sections, the bin edges \code{m\_lo}, \code{m\_hi} and centre
+\code{m\_ini} in initial mass, the evolved mass \code{Mstar}, the kind
+(\code{MS}, \code{WD}, \code{NS}, \code{BH}; NS and BH differ only by
+$m_{\rm rem} \lessgtr 3\msun$), the relative number, the mass fraction, the
+capture parameters and the retained fraction of remnants (\code{retained}). Its header records the options used and the prefix of the
+\textsc{Phaseflow} output files (\code{fileOut}), so that the analysis finds the
+table next to the run and uses its \code{kind} column to classify the
+families.
+
+Both tools also save the command line that was used, as an executable shell
+script that changes to the directory where the command was run and repeats it
+(run \code{sh <file>} to regenerate the initial conditions):
+\begin{itemize}
+  \item \code{<ini>\_cmdline\_arguments\_cli\_ic.sh}, next to the \code{.ini}
+        files (\code{<ini>} is the \code{-i} prefix);
+  \item \code{<profile>\_cmdline\_arguments\_cli\_profile.sh}, next to the profile
+        written by \code{phaseflow-mass-profile} (\code{<profile>} is the output
+        name without extension).
+\end{itemize}
+
+\subsection{Initial density}\label{app:density}
+
+From a tabulated profile (one \code{encmass\_<i>.ic} file per family):
+\begin{lstlisting}
+phaseflow-mass-profile plummer-cusp --mcluster 2e6 --mbh 2e3
+phaseflow-multimass-ic --mbhMass 2e3 --density encmass_total.ic
+\end{lstlisting}
+The Milky Way setup of \citet{Bortolas2022}:
+\begin{lstlisting}
+phaseflow-multimass-ic --milky-way --nsc-sersic 3 --eta-ryu --fixed-nob-mass 1.0 \
+    --eps-integration 1e-3 --mBreak 2 --top-heavy 1.7 --top-heavy-m-change 0.5
+\end{lstlisting}
+An analytic \textsc{Agama} profile (parameters in code units, written verbatim
+in every family section, followed by the family mass):
+\begin{lstlisting}
+phaseflow-multimass-ic --density Dehnen --density-params gamma=1.5 scaleRadius=10 \
+    --total-mass 1e8 --mbhMass 4e6 --mBreak 2
+\end{lstlisting}
+A star cluster with an intermediate-mass black hole, with a Dehnen $\gamma=1$
+profile (half-mass radius $\simeq2.4$\,pc; a cored King model is not valid
+with a black hole, Sect.~\ref{sec:density}) and the Coulomb logarithm of the
+cluster ($\ln(0.02N) \simeq 10.5$ for $N \simeq 1.7\times10^6$):
+\begin{lstlisting}
+phaseflow-multimass-ic --mbhMass 5e3 --coulomb-log 10.5 --density Dehnen \
+    --density-params gamma=1 scaleRadius=1 --total-mass 1e6 \
+    --mMin 0.08 --mMax 100
+\end{lstlisting}
+
+\subsection{Other options}\label{app:other}
+
+\paragraph{Remnant retention.} To model natal kicks, e.g. keeping half of the
+black holes heavier than $10\msun$ and 10 per cent of the lighter remnants:
+\begin{lstlisting}
+phaseflow-multimass-ic ... --bh-fraction 0.5 --low-mass-remn-fraction 0.1
+\end{lstlisting}
+
+\paragraph{Comparing ages at fixed number of objects.} By default every model
+has the mass of its density profile. To compare populations of different ages
+that contain the same stars, normalise all of them to the same reference
+turn-off mass, as in \citet{Bortolas2022}:
+\begin{lstlisting}
+phaseflow-multimass-ic --milky-way --mBreak 1 --fixed-nob-mass 1.0 -i mbreak1
+phaseflow-multimass-ic --milky-way --mBreak 2 --fixed-nob-mass 1.0 -i mbreak2
+\end{lstlisting}
+The second (younger) model then has more mass than the first: its stars have
+lost less mass through stellar evolution.
+
+\paragraph{Further options.}
+\begin{itemize}
+  \item \emph{IMF}: \flag{top-heavy 1.7} gives $\alpha = 1.7$ above $0.5\msun$
+        (\flag{top-heavy-m-change}).
+  \item \emph{Remnants}: \flag{remnant-table rapid}, \flag{remnant-table startrack},
+        a custom four-column file ($t_{\rm final}$, $m_{\rm ZAMS}$, $m_{\rm final}$,
+        $m_{\rm rem}$), or \flag{madau-mf}.
+  \item \emph{Radii}: \flag{radius-bressan DIR}, with \textit{DIR} containing the
+        PARSEC track files.
+  \item \emph{Tidal radii}: \flag{eta-ryu}; \flag{nrg} sets the direct-capture
+        radius.
+  \item \emph{Comparison model}: \flag{single-mass} also writes a model with
+        a single family of $1\msun$, $1\rsun$ stars.
+\end{itemize}
+Add \flag{make-plot} to inspect the IMF, the evolved masses, the radii, the
+capture radii and the mass profile, and \flag{no-output} to print the family
+table without writing files.
+
+\subsection{Python interface}
+
+The same steps are available from Python:
+\begin{lstlisting}[language=Python]
+import phaseflow_multimass as pm
+from phaseflow_multimass.stellar_evolution import RemnantMassTable
+
+imf = pm.BrokenPowerLawIMF.kroupa(0.05, 100.)
+edges, added = pm.complete_mass_edges([0.05, 1, 5, 20, 100], mbreaks=1.0)
+fam = pm.generate_families(imf, 0, 1.0, remnant_mass=RemnantMassTable("delayed"),
+                           edges=edges)            # or nbins=100 and no edges
+fam = pm.assign_capture_radii(fam, mbh=4e6, n_rg=4, use_eta_ryu=True)
+fam.mass, fam.kind, fam.capture_radius_pc, fam.mass_fractions()
+\end{lstlisting}
+
+%-----------------------------------------------------------------------------
+\section{How to analyse a run}\label{app:analysis}
+%-----------------------------------------------------------------------------
+
+The analysis is done in Python with the modules \code{outputs} (reading) and
+\code{analysis} (rates and diagnostics). The most used functions can be
+imported from the top level of the package, which we abbreviate as \code{pm}
+(\code{import phaseflow\_multimass as pm}).
+The script \code{examples/}\allowbreak\code{paper\_plots.py} reproduces the main figures of
+\citet{Bortolas2022} and can be used as a template.
+
+\subsection{Files of a run}
+
+A run with output prefix \code{output\_standard\_} (option \code{-o} of
+\code{phaseflow-multimass-ic}) produces:
+\begin{itemize}
+  \item \code{output\_standard\_.log}: line~1 repeats the parameters
+        (\code{\#phaseflow key=value \dots}); line~2 names the columns
+        \code{Time}, \code{Mbh}, \code{Mass}$i$, \code{Msource}$i$,
+        \code{Msink}$i$ (without the index $i$ in single-family runs), one row
+        per time step;
+  \item one snapshot per family and output time, named
+        \code{output\_standard\_<t>\_<i>} (more than 26 families),
+        \code{output\_standard\_<t><letter>} (2 to 26 families) or
+        \code{output\_standard\_<t>} (one family), where \code{<t>} is the
+        time written with \code{\%g} (e.g.\ \code{1e+03}). The functions
+        accept a family id in any form, also as an integer index, and look for
+        the file that exists (\code{2}, \code{"2"} and \code{"c"} are the
+        third family of a lettered run). Line~3 gives the current
+        $\mbh$; the columns are listed below;
+  \item next to the \code{.ini} files, \code{<ini>\_standard\_families.dat}
+        (App.~\ref{app:bins}), whose header line \code{fileOut = output\_standard\_}
+        links it to the run.
+\end{itemize}
+
+{\small
+\begin{longtable}{>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{11.6cm}}
+\toprule
+snapshot column & meaning \\
+\midrule
+\endhead
+\code{r} & radius where $\Phi(r) = E$; all the other columns refer to this $r$ or to this $E$ \\
+\code{M(r)}, \code{rho(r)} & enclosed mass and density of the family \\
+\code{E=Phi(r)} & energy (potential at $r$) \\
+\code{f(E)} & distribution function (mass per unit phase volume) \\
+\code{M(E)} & mass of the family with energy below $E$; the last row is the mass of the family \\
+\code{h(E)}, \code{Trad(E)} & phase volume and radial period \\
+\code{rcirc(E)}, \code{Lcirc(E)} & radius and angular momentum of the circular orbit \\
+\code{VelDispersion}, \code{VelDispProj}, \code{SurfaceDensity} & velocity dispersion, line-of-sight velocity dispersion and surface density \\
+\code{DeltaE\^{}2}, \code{MassFlux}, \code{EnergyFlux} & energy diffusion coefficient and fluxes in phase volume \\
+\code{D\_RR/R(0)} & $D_i = M_i \mu_i/(m_i\ln\Lambda)$, Sect.~\ref{sec:lcdiag} \\
+\code{Aux} & drain time $1/\nu_i$ of the loss cone (0 where all orbits are inside it) \\
+\bottomrule
+\end{longtable}
+}
+
+\subsection{Functions}
+
+{\small
+\begin{longtable}{>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{10.2cm}}
+\toprule
+function & purpose \\
+\midrule
+\endhead
+\multicolumn{2}{l}{\emph{Reading}} \\
+\code{find\_snapshots(pattern)} & from a glob pattern such as \code{"dir/output\_st*"}, return \code{basename}, \code{logname}, \code{time\_list}, \code{family\_list} \\
+\code{read\_log\_file(log)} & log as a \code{DataFrame}, and the parameters of line~1 \\
+\code{read\_family\_snapshot}\allowbreak\code{(base, t, fam)} & one snapshot as a \code{DataFrame} (optionally with $\mbh$ and the family parameters) \\
+\code{family\_table(params)} & \code{Mstar}, capture radius, $\beta$ and capture fraction of every family \\
+\code{read\_mass\_families}\allowbreak\code{(file)} & the families table (\code{m\_ini}, \code{kind}, \dots) \\
+\midrule
+\multicolumn{2}{l}{\emph{Events} (Sects.~\ref{sec:rates}--\ref{sec:corrections})} \\
+\code{get\_event\_rate} & cumulative events $N_i(t)$ of one family, with the class selection and the corrections \\
+\code{get\_total\_event\_rate} & the same, summed over families \\
+\code{event\_rate\_vs\_time(run)} & rate per year against time in Gyr, for a whole run \\
+\code{get\_noncumul\_rate}, \code{compute\_avg\_event\_rate} & rate from cumulative counts, mean rate in a time window \\
+\midrule
+\multicolumn{2}{l}{\emph{Profiles and loss cone} (Sects.~\ref{sec:lcdiag}--\ref{sec:profiles})} \\
+\code{tot\_density}, \code{tot\_mass} & density and enclosed mass summed over a group of families \\
+\code{log\_slope(r, y, r1, r2)} & logarithmic slope between two radii \\
+\code{obtain\_diff\_coeff}, \code{obtain\_q} & $\mu(E)$ and $q_i(E)$ \\
+\code{get\_flux}, \code{peak\_radius} & loss-cone flux of a group of families, and the radius of its maximum \\
+\code{log\_interpolator(x, y)} & log--log spline, e.g.\ to divide rates sampled at different times \\
+\bottomrule
+\end{longtable}
+}
+
+The main keywords of the event functions are:
+\code{tde} (count TDEs, default on) and \code{capture} (count compact
+objects, off), with \code{capture\_bh}, \code{capture\_ns}, \code{capture\_bd}
+to choose black holes, neutron stars and light objects (white dwarfs and stars
+swallowed whole); \code{masstimecorrection} and
+\code{earlymasstimecorrection} for the late- and early-time corrections;
+\code{t\_to\_m}, the turn-off mass as a function of code time; and
+\code{families}, the families table (found automatically by default).
+
+The functions \code{get\_total\_event\_rate}, \code{event\_rate\_vs\_time},
+\code{tot\_density}, \code{tot\_mass} and \code{get\_flux} accept in
+\code{family\_list} all the families of a run, any subset of them, or a
+single family id (string or integer), e.g.\ to follow the rate of one mass bin.
+The exception is \code{obtain\_diff\_coeff} (and the \code{family\_list} of
+\code{obtain\_q}), which needs all the families, since $\mu$ is a sum over the
+whole population (Eq.~\ref{eq:mu}).
+
+\subsection{Recipes}\label{app:recipes}
+
+The recipes below go through a typical analysis step by step. Each one says
+what it computes and why, gives the code, and shows how to plot the result.
+They use the rates as given by the run, without the corrections for stellar
+evolution of Sect.~\ref{sec:corrections}. This is the default and the
+recommended starting point: the corrections change the rates little in most
+cases, but they can matter in old populations, where many families have turned
+off. The last two recipes show how to switch them on.
+
+\paragraph{Example run.} The figures were made with a star cluster with a
+light central black hole: a Dehnen $\gamma=1$ profile of
+$2.13\times10^8\msun$ and scale radius $2.41\,$pc, $\mbh(0)=100\msun$, a
+Kroupa IMF in 11 families (four main-sequence bins below
+$m_{\rm break}=3\msun$, one for white dwarfs, one for neutron stars and five
+for black holes, chosen so that each black-hole family has a different
+remnant mass), $\ln\Lambda = 15.8$, evolved for $260\,$Myr, together with its
+single-mass comparison run:
+\begin{lstlisting}
+phaseflow-multimass-ic --mbhMass 100 --eta-ryu --mBreak 3 \
+    --mass-edges 0.08 0.2 0.5 1 3 8.7 20 25 45 60 80 100 \
+    --density Dehnen --density-params gamma=1 scaleRadius=2.408577712688 \
+    --total-mass 2.13e8 --coulomb-log 15.8 --tTotal 0.2593 --tOutput 0.02593 \
+    --eps-integration 0.01 --gridSizeDF 500 -i cluster -o cluster --single-mass
+\end{lstlisting}
+The script \code{docs/}\allowbreak\code{make\_recipe\_figures.py} runs the
+code of the recipes on this run and makes the figures; it can be used as a
+template for other runs. Plotting commands assume
+\code{import matplotlib.pyplot as plt} and \code{import numpy as np}.
+
+\paragraph{1. Open a run.}
+\emph{Context:} every analysis starts by locating the files of the run (log,
+snapshots, families table) and checking what the families are.
+\emph{Code:}
+\begin{lstlisting}[language=Python]
+import phaseflow_multimass as pm
+run = pm.find_snapshots("runs/cluster_standard_*")
+print(run.family_list)     # ['a' 'b' ... 'k']: 11 families, lettered names
+print(run.time_list)       # output times in code units, as in the file names
+fam = pm.read_mass_families(pm.outputs.find_families_file(run.logname))
+print(fam[["i", "m_lo", "m_hi", "Mstar", "kind", "mass_frac"]])
+log, params = pm.read_log_file(run.logname)   # one row per time step
+\end{lstlisting}
+\emph{What to check:} the table gives, for each family, the bin of initial
+masses, the present mass \code{Mstar}, the type (MS, WD, NS, BH) and the mass
+fraction. The rows are in the same order as \code{run.family\_list}, so a
+boolean mask on the table selects family ids, e.g.\
+\code{run.family\_list[(fam.kind == "BH").to\_numpy()]}. The event functions
+find the families table by themselves; it is read here only to select
+families by type. Logs of long runs have $\sim10^5$ rows: the event functions
+take \code{nskip=}$k$ to use one row in $k$, which is enough for plots.
+
+\paragraph{2. TDE rate, total and per mass bin.}
+\emph{Context:} the TDE rate is the main output. Looking at the
+contribution of each main-sequence bin shows which stars dominate.
+\emph{Code:}
+\begin{lstlisting}[language=Python]
+is_tde = ((fam.kind == "MS") & (fam.capt_exp < 0.5)).to_numpy()
+tde_ids = run.family_list[is_tde]
+t_gyr, rate = pm.event_rate_vs_time(run)          # all TDEs, per year
+fig, ax = plt.subplots()
+ax.loglog(t_gyr * 1e3, rate, "k", lw=2, label="all TDEs")
+for f, m in zip(tde_ids, fam.Mstar[is_tde]):
+    t_f, rate_f = pm.event_rate_vs_time(run, family_list=f)   # one bin
+    ax.loglog(t_f * 1e3, rate_f, label=f"m = {m:.2f} Msun")
+ax.set(xlabel="t [Myr]", ylabel="TDE rate [1/yr]")
+\end{lstlisting}
+\emph{How to read it} (Fig.~\ref{fig:recipe_tde}): use a logarithmic time axis
+to see the whole history. The rate starts high because the initial conditions
+have a full loss cone; this transient peaks after a few hundred years and
+decays as a power law over the first $\sim10\,$Myr (shaded). It is an artefact
+of the initial conditions and should be excluded from mean rates (recipe~4).
+Afterwards the rate follows the growth of the MBH. In this run the two
+lightest bins ($m<0.5\msun$) give two thirds of the TDEs, and the bins
+$0.5$--$1$ and $1$--$3\msun$ about one sixth each.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.55\textwidth]{figures/recipe_tde_rate.pdf}
+\caption{Recipe 2: TDE rate of the example run, total (thick) and per
+main-sequence bin. Shaded: initial transient.}
+\label{fig:recipe_tde}
+\end{figure}
+
+\paragraph{3. Compact objects and growth of the MBH.}
+\emph{Context:} the MBH also captures stellar black holes, neutron stars and
+white dwarfs. With \code{captureMassFraction}$\,=1$ for compact objects they
+can dominate its growth, especially for a light MBH.
+\emph{Code:}
+\begin{lstlisting}[language=Python]
+_, rate_bh = pm.event_rate_vs_time(run, tde=False, capture=True,
+                                   capture_ns=False, capture_bd=False)
+_, rate_ns = pm.event_rate_vs_time(run, tde=False, capture=True,
+                                   capture_bh=False, capture_bd=False)
+_, rate_wd = pm.event_rate_vs_time(run, tde=False, capture=True,
+                                   capture_bh=False, capture_ns=False)
+t_log = log["Time"].to_numpy() * pm.T0_GYR        # code units -> Gyr
+mbh = log["Mbh"].to_numpy()
+fig, ax = plt.subplots(1, 2)
+for y, lab in ((rate, "TDEs"), (rate_bh, "BHs"), (rate_ns, "NSs"), (rate_wd, "WDs")):
+    ax[0].semilogy(t_gyr * 1e3, y, label=lab)
+ax[1].semilogy(t_log * 1e3, mbh)
+\end{lstlisting}
+\emph{How to read it} (Fig.~\ref{fig:recipe_captures}): \code{capture=True}
+counts compact objects and the three \code{capture\_*} switches choose which
+ones; \code{capture\_bd} covers the ``light'' objects, i.e.\ white dwarfs and
+main-sequence stars swallowed whole. The MBH mass is read directly from the
+log. In the example, captures of stellar black holes are about 2.5 times
+rarer than TDEs, but each brings $5$--$24\msun$, so they build up 98 per cent of the
+growth of the MBH, from $100$ to $\simeq7600\msun$. To check the budget,
+the mass accreted from family $i$ is $-M_{{\rm sink},i}$ times its
+\code{captureMassFraction} (Sect.~\ref{sec:rates}).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/recipe_captures.pdf}
+\caption{Recipe 3: rates of the different classes of events (left) and MBH
+mass (right) in the example run.}
+\label{fig:recipe_captures}
+\end{figure}
+
+\paragraph{4. Mean rates and comparison with a single-mass run.}
+\emph{Context:} for tables and for comparisons between runs, a mean rate over
+a time window is less noisy than the instantaneous rate. The ratio to the
+single-mass run (all stars of $1\msun$, same profile, MBH and $\ln\Lambda$)
+isolates the effect of the mass spectrum.
+\emph{Code:}
+\begin{lstlisting}[language=Python]
+t, n = pm.get_total_event_rate(run.logname, run.family_list)   # cumulative TDEs
+t_gyr = t * pm.T0_GYR
+late = pm.compute_avg_event_rate(t_gyr, n, 0.13, 0.26) * 1e-9  # per Gyr -> per yr
+single = pm.find_snapshots("runs/cluster_single*")
+ts, rs = pm.event_rate_vs_time(single, families=None)          # per yr
+tg, r_multi = pm.get_noncumul_rate(t_gyr, n)                   # per yr
+ratio = r_multi / pm.log_interpolator(ts, rs)(tg)
+fig, ax = plt.subplots(1, 2)
+ax[0].loglog(tg * 1e3, r_multi); ax[0].loglog(ts * 1e3, rs)
+ax[1].loglog(tg * 1e3, ratio)
+\end{lstlisting}
+\emph{Units:} \code{get\_total\_event\_rate} returns the cumulative number of
+events against time in code units; \code{compute\_avg\_event\_rate} gives
+$\Delta N/\Delta t$ per Gyr when times are in Gyr, and
+\code{get\_noncumul\_rate} returns rates per year. The single-mass run has no
+families table, so \code{families=None} classifies its only family by $\beta$.
+The two runs are sampled at different times, hence the interpolation.
+\emph{How to read it} (Fig.~\ref{fig:recipe_single}): choose the window after
+the initial transient (here $130$--$260\,$Myr, mean rate
+$5.2\times10^{-6}\,$yr$^{-1}$). In the example the two runs agree within a
+factor of a few during the first $10\,$Myr, then the ratio grows to
+$\sim100$ at the end: its MBH grows by swallowing segregated stellar
+black holes, while the single-mass MBH only grows to $113\msun$.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/recipe_single_mass.pdf}
+\caption{Recipe 4: TDE rate of the multi-mass and single-mass runs (left) and
+their ratio (right).}
+\label{fig:recipe_single}
+\end{figure}
+
+\paragraph{5. Density profiles and mass segregation.}
+\emph{Context:} heavy objects sink to the centre (mass segregation), which
+sets the composition of the population around the MBH. Profiles are summed
+over groups of families, here one group per type.
+\emph{Code:}
+\begin{lstlisting}[language=Python]
+groups = {k: run.family_list[(fam.kind == k).to_numpy()]
+          for k in ("MS", "WD", "NS", "BH")}
+fig, ax = plt.subplots(1, 2)
+for k, ids in groups.items():
+    rho, r = pm.tot_density(run.basename, run.time_list[-1], ids)
+    ax[0].loglog(r, rho, label=k)
+    r10 = []       # radius containing 10 per cent of the mass of the group
+    for ts in run.time_list:
+        m, r = pm.tot_mass(run.basename, ts, ids)
+        r10.append(np.interp(0.1, m / m[-1], r))
+    ax[1].plot(run.time_list.astype(float) * pm.T0_GYR * 1e3, r10, label=k)
+rho_bh, r = pm.tot_density(run.basename, run.time_list[-1], groups["BH"])
+slope = pm.log_slope(r, rho_bh, 1e-3, 1e-2)
+\end{lstlisting}
+\emph{How to read it} (Fig.~\ref{fig:recipe_profiles}): the time strings of
+\code{run.time\_list} are passed as they are, since they are part of the file
+names. \code{tot\_mass} does not include the MBH. A Lagrangian radius of each
+group (here the one with 10 per cent of the mass) shows segregation more
+clearly than the half-mass radius, which changes little in a run much shorter
+than the half-mass relaxation time. In the example, black holes build a dense
+cusp inside $0.1\,$pc (slope $\simeq -1.1$ between $10^{-3}$ and
+$10^{-2}\,$pc) and their 10 per cent radius shrinks from $1.1$ to
+$0.6\,$pc, while the
+other groups expand slightly.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/recipe_profiles.pdf}
+\caption{Recipe 5: density of each type of object at the start (dotted) and
+the end (solid) of the example run (left), and the radius containing 10 per
+cent of the mass of each type against time (right).}
+\label{fig:recipe_profiles}
+\end{figure}
+
+\paragraph{6. Where the TDEs come from.}
+\emph{Context:} the loss-cone flux as a function of energy shows from which
+radii the disrupted stars come, and the parameter $q$
+(Sect.~\ref{sec:lcdiag}) says whether the loss cone is full there ($q\gg1$:
+stars are scattered into it and out of it within one orbit) or empty
+($q\ll1$: they diffuse slowly into it).
+\emph{Code:}
+\begin{lstlisting}[language=Python]
+ts = run.time_list[-1]
+r = pm.read_family_snapshot(run.basename, ts, tde_ids[0])["r"].to_numpy()
+_, flux, _ = pm.get_flux(run.basename, ts, tde_ids,
+                         fam.Mstar[is_tde].to_numpy())   # number flux per ln h
+r_peak = pm.peak_radius(r, flux)
+D = pm.obtain_diff_coeff(run.basename, run.logname, ts, run.family_list)
+q = pm.obtain_q(run.basename, run.logname, ts, run.family_list, tde_ids[-1], D=D)
+q_peak = q[r.searchsorted(r_peak)]
+fig, ax = plt.subplots(1, 2)
+ax[0].loglog(r, flux / flux.max()); ax[0].axvline(r_peak)
+ax[1].loglog(r, q); ax[1].axhline(1)
+\end{lstlisting}
+\emph{How to read it} (Fig.~\ref{fig:recipe_losscone}): the snapshot columns
+are on a grid in energy, and \code{r} is the radius where $\Phi(r)=E$, so the
+flux is plotted against the radius of each energy. Passing the masses
+\code{Mstar} turns the mass flux into a number flux. $\mu$, and so $q$, depend
+on all the families, which must all be passed to \code{obtain\_diff\_coeff};
+compute $D$ once and reuse it for several families. In the example the flux
+peaks at $r\simeq0.5\,$pc, where $q\simeq3\times10^4$: the loss cone is full
+at all radii that matter, as expected for a light MBH.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/recipe_losscone.pdf}
+\caption{Recipe 6: TDE number flux per logarithmic interval of phase volume
+(left) and $q$ of the heaviest TDE family (right) at the end of the example
+run, against the radius of each energy. Dashed: peak of the flux.}
+\label{fig:recipe_losscone}
+\end{figure}
+
+\paragraph{7. With the corrections for stellar evolution.}
+\emph{Context:} the families do not evolve during a \textsc{Phaseflow} run. The
+corrections of Sect.~\ref{sec:corrections} stop counting TDEs of
+main-sequence families after their turn-off (\code{masstimecorrection}) and
+estimate the TDEs of the progenitors of remnant families before they turned
+off (\code{earlymasstimecorrection}). Both take the initial masses, types and
+retained fractions from the families table.
+\emph{Code:}
+\begin{lstlisting}[language=Python]
+t_gyr, rate_c = pm.event_rate_vs_time(run, masstimecorrection=True,
+                                      earlymasstimecorrection=True)
+ax.loglog(t_gyr * 1e3, rate, label="no correction")
+ax.loglog(t_gyr * 1e3, rate_c, label="with corrections")
+\end{lstlisting}
+\emph{How to read it:} plot both rates to judge the size of the correction.
+In the example they coincide, because no main-sequence family reaches its
+turn-off in $260\,$Myr ($m_{\rm break}=3\msun$). The turn-off mass uses the
+default lifetimes; for the power law, or for a run that starts from a
+population of age $t_0$ (in Gyr), pass
+\begin{lstlisting}[language=Python]
+t_to_m=lambda t: pm.analysis.default_t_to_m(t, prescription="powerlaw",
+                                            age_offset_gyr=t0)
+\end{lstlisting}
+
+\paragraph{8. Runs of \citet{Bortolas2022}.} These runs have no families table
+and 100 logarithmic bins. To reproduce the published numbers, classify the
+families by $\beta$, take the initial masses of the bins, and use the power-law
+lifetimes, the rounded time unit and the old normalisation of $\mu$:
+\begin{lstlisting}[language=Python]
+t2m = lambda t: pm.analysis.default_t_to_m(t, 1.5e-2, prescription="powerlaw")
+t_gyr, rate = pm.event_rate_vs_time(run, t0_gyr=1.5e-2, families=None,
+        t_to_m=t2m, masstimecorrection=True,
+        earlymasstimecorrection=pm.initial_mass_bins(100))
+q = pm.obtain_q(run.basename, run.logname, ts, run.family_list, fam_id,
+                mass_norm="initial")
+\end{lstlisting}
+
+%=============================================================================
+% References. Entries marked "check" in a comment were written from memory
+% and their volume/page should be verified.
+%=============================================================================
+\begin{thebibliography}{99}
+
+\bibitem[Alexander \& Hopman(2009)]{AlexanderHopman2009}
+Alexander T., Hopman C., 2009, ApJ, 697, 1861
+
+\bibitem[Bahcall \& Wolf(1976)]{BahcallWolf1976}
+Bahcall J.~N., Wolf R.~A., 1976, ApJ, 209, 214
+
+\bibitem[Bahcall \& Wolf(1977)]{BahcallWolf1977}
+Bahcall J.~N., Wolf R.~A., 1977, ApJ, 216, 883
+
+\bibitem[Belczynski et al.(2008)]{Belczynski2008}
+Belczynski K., Kalogera V., Rasio F.~A., Taam R.~E., Zezas A., Bulik T.,
+Maccarone T.~J., Ivanova N., 2008, ApJS, 174, 223 % check
+
+\bibitem[Bortolas(2022)]{Bortolas2022}
+Bortolas E., 2022, MNRAS, 511, 2885 (arXiv:2201.08397)
+
+\bibitem[Bressan et al.(2012)]{Bressan2012}
+Bressan A., Marigo P., Girardi L., Salasnich B., Dal Cero C., Rubele S.,
+Nanni A., 2012, MNRAS, 427, 127 % check
+
+\bibitem[Cohn \& Kulsrud(1978)]{CohnKulsrud1978}
+Cohn H., Kulsrud R.~M., 1978, ApJ, 226, 1087
+
+\bibitem[Cummings et al.(2018)]{Cummings2018}
+Cummings J.~D., Kalirai J.~S., Tremblay P.-E., Ramirez-Ruiz E., Choi J.,
+2018, ApJ, 866, 21 % check
+
+\bibitem[Dehnen(1993)]{Dehnen1993}
+Dehnen W., 1993, MNRAS, 265, 250
+
+\bibitem[Fryer et al.(2012)]{Fryer2012}
+Fryer C.~L., Belczynski K., Wiktorowicz G., Dominik M., Kalogera V.,
+Holz D.~E., 2012, ApJ, 749, 91 % check
+
+\bibitem[Giersz \& Heggie(1994)]{GierszHeggie1994}
+Giersz M., Heggie D.~C., 1994, MNRAS, 268, 257 % check
+
+\bibitem[Giersz \& Heggie(1996)]{GierszHeggie1996}
+Giersz M., Heggie D.~C., 1996, MNRAS, 279, 1037 % check
+
+\bibitem[Hills(1975)]{Hills1975}
+Hills J.~G., 1975, Nature, 254, 295
+
+\bibitem[Iorio et al.(2023)]{Iorio2023}
+Iorio G. et al., 2023, MNRAS, 524, 426 % check
+
+\bibitem[Kochanek(2016)]{Kochanek2016}
+Kochanek C.~S., 2016, MNRAS, 461, 371
+
+\bibitem[Kroupa(2001)]{Kroupa2001}
+Kroupa P., 2001, MNRAS, 322, 231
+
+\bibitem[Lezhnin \& Vasiliev(2015)]{LezhninVasiliev2015}
+Lezhnin K., Vasiliev E., 2015, ApJ, 808, L5
+
+\bibitem[Lightman \& Shapiro(1977)]{LightmanShapiro1977}
+Lightman A.~P., Shapiro S.~L., 1977, ApJ, 211, 244
+
+\bibitem[Magorrian \& Tremaine(1999)]{MagorrianTremaine1999}
+Magorrian J., Tremaine S., 1999, MNRAS, 309, 447
+
+\bibitem[Merritt(2013)]{Merritt2013}
+Merritt D., 2013, Dynamics and Evolution of Galactic Nuclei. Princeton
+University Press, Princeton
+
+\bibitem[Merritt(2015)]{Merritt2015}
+Merritt D., 2015, ApJ, 810, 2
+
+\bibitem[MS radius(2019)]{MSradius2019}
+2019MNRAS.485.4413D (ADS bibcode; appendix~A) % check: replace with authors
+
+\bibitem[Nauenberg(1972)]{Nauenberg1972}
+Nauenberg M., 1972, ApJ, 175, 417 % check
+
+\bibitem[Plummer(1911)]{Plummer1911}
+Plummer H.~C., 1911, MNRAS, 71, 460
+
+\bibitem[Raiteri, Villata \& Navarro(1996)]{Raiteri1996}
+Raiteri C.~M., Villata M., Navarro J.~F., 1996, A\&A, 315, 105
+
+\bibitem[Rees(1988)]{Rees1988}
+Rees M.~J., 1988, Nature, 333, 523
+
+\bibitem[Ryu et al.(2020)]{Ryu2020}
+Ryu T., Krolik J., Piran T., Noble S.~C., 2020, ApJ, 904, 98
+
+\bibitem[S\'ersic(1968)]{Sersic1968}
+S\'ersic J.~L., 1968, Atlas de Galaxias Australes. Observatorio Astron\'omico,
+C\'ordoba
+
+\bibitem[Stone \& Metzger(2016)]{StoneMetzger2016}
+Stone N.~C., Metzger B.~D., 2016, MNRAS, 455, 859
+
+\bibitem[Tang et al.(2023)]{Tang2023}
+Tang V.~L., Madau P., Bortolas E., Peng E.~W., 2023, arXiv:2312.11887
+
+\bibitem[Tremaine et al.(1994)]{Tremaine1994}
+Tremaine S., Richstone D.~O., Byun Y.-I., Dressler A., Faber S.~M.,
+Grillmair C., Kormendy J., Lauer T.~R., 1994, AJ, 107, 634 % check
+
+\bibitem[Vasiliev(2017)]{Vasiliev2017}
+Vasiliev E., 2017, ApJ, 848, 10
+
+\bibitem[Vasiliev(2019)]{Vasiliev2019}
+Vasiliev E., 2019, MNRAS, 482, 1525
+
+\bibitem[Vasiliev \& Merritt(2013)]{VasilievMerritt2013}
+Vasiliev E., Merritt D., 2013, ApJ, 774, 87
+
+\bibitem[Wang \& Merritt(2004)]{WangMerritt2004}
+Wang J., Merritt D., 2004, ApJ, 600, 149
+
+\end{thebibliography}
+
+\end{document}

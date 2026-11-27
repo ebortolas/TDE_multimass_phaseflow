@@ -33,7 +33,8 @@ single family         ``output_singleM1.00R1.00_10.0538`` ``""``
 ====================  ==================================  =================
 
 :func:`find_snapshots` detects the form automatically. Every function that
-takes a family id accepts any of the three.
+takes a family id accepts any of the three, and also an integer index or
+the numbered form for a lettered run (``2`` or ``"2"`` for ``"c"``).
 """
 
 import glob
@@ -62,13 +63,32 @@ def family_index(fam):
 
 
 def snapshot_filename(basename, timestring, fam):
-    """Build the path of the snapshot of family ``fam`` at time ``timestring``."""
+    """Build the path of the snapshot of family ``fam`` at time ``timestring``.
+
+    Phaseflow names the snapshots by the number of families: no suffix for one
+    family, letters ``a``-``z`` for 2 to 26 families, ``_0``, ``_1``, ... for
+    more. ``fam`` may be given in any of these forms, or as an integer index:
+    if the file in the form of ``fam`` does not exist, the other forms of the
+    same index are tried, so that ``1``, ``"1"`` and ``"b"`` all find the
+    second family of a lettered run. If no file exists, the path in the form
+    of ``fam`` is returned.
+    """
     if fam is None or fam == "":
         return basename + timestring
     fam = str(fam)
+    idx = family_index(fam)
+    stem = basename + timestring
+    candidates = [stem + "_" + str(idx)]
+    if idx < 26:
+        candidates.append(stem + chr(ord("a") + idx))
     if fam.isalpha():
-        return basename + timestring + fam
-    return basename + timestring + "_" + fam
+        candidates.reverse()
+    if idx == 0:
+        candidates.append(stem)          # single-family run
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    return candidates[0]
 
 
 # ============================================================================ #
@@ -232,7 +252,7 @@ class RunFiles(NamedTuple):
     family_list: np.ndarray  #: family ids (str), sorted ("" for single-family runs)
 
 
-def find_snapshots(pattern):
+def find_snapshots(pattern, notalphaname=None):
     """Find the log and snapshot files of one Phaseflow run.
 
     Parameters
@@ -240,6 +260,12 @@ def find_snapshots(pattern):
     pattern : str
         Glob pattern that matches the log and snapshots of exactly one run,
         for example ``"mbreak2_n2/kroupa/output_st*"``.
+    notalphaname : bool, optional
+        Ignored; kept so that calls written for the original script still
+        work. There it told whether the family suffix was numeric (``_3``) or
+        a letter (``c``), guessing the run type from ``"standard"``/``"single"``
+        in the file name. Here the form is read from the file names: Phaseflow
+        uses letters for 2-26 families and ``_<i>`` for more than 26.
 
     Returns
     -------
@@ -290,12 +316,17 @@ def read_mass_families(fname):
     -------
     pandas.DataFrame
         Columns ``i m_lo m_hi m_ini Mstar kind number mass_frac r_capt_pc
-        capt_exp capt_frac``. ``m_lo``/``m_hi`` are the bin edges and
+        capt_exp capt_frac retained`` (``retained``, the retained fraction of
+        remnants, is missing in files written before 2026-11-27 and is then
+        filled with 1). ``m_lo``/``m_hi`` are the bin edges and
         ``m_ini`` the bin centre, in initial mass [Msun]; ``kind`` is ``MS``,
         ``WD``, ``NS`` or ``BH``. Pass ``df["m_ini"].values`` (or the file name
         itself) as ``earlymasstimecorrection`` in the event-rate functions.
     """
-    return pd.read_csv(fname, sep=r"\s+", comment="#")
+    df = pd.read_csv(fname, sep=r"\s+", comment="#")
+    if "retained" not in df.columns:
+        df["retained"] = 1.0
+    return df
 
 
 def find_families_file(logname):
