@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper below (Bortolas 2022)."
+title: "phaseflow-multimass"
+type: software
+authors:
+  - family-names: Bortolas
+    given-names: Elisa
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/ebortolas/TDE_multimass_phaseflow"
+preferred-citation:
+  type: article
+  authors:
+    - family-names: Bortolas
+      given-names: Elisa
+  title: "Tidal disruption events in post-starburst galaxies: the importance of a complete stellar mass function"
+  journal: "Monthly Notices of the Royal Astronomical Society"
+  year: 2022
+  volume: 511
+  issue: 2
+  start: 2885
+  end: 2896
+  doi: "10.1093/mnras/stac262"
+  url: "https://scixplorer.org/abs/2022MNRAS.511.2885B/abstract"
+  identifiers:
+    - type: other
+      value: "arXiv:2201.08397"
+      description: arXiv preprint

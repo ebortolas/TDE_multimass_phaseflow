@@ -30,3 +30,7 @@ from .populations import (MassFamilies, assign_capture_radii, complete_mass_edge
 from .units import T0_GYR, CodeUnits
 
 __version__ = "0.1.0"
+
+#: Reference to cite when using this package (printed by the command-line tools).
+__citation__ = ("Bortolas E., 2022, MNRAS, 511, 2885, doi:10.1093/mnras/stac262 "
+                "(https://scixplorer.org/abs/2022MNRAS.511.2885B/abstract)")

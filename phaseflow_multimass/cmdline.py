@@ -39,6 +39,13 @@ def invocation(entry_point, module_file, argv=None):
     return head + [str(a) for a in argv]
 
 
+def print_citation():
+    """Print the request to cite Bortolas (2022)."""
+    from . import __citation__
+    print("  > If you use phaseflow_multimass in a publication, please cite:\n       "
+          + __citation__)
+
+
 def write_command_file(path, entry_point, module_file, argv=None):
     """Write ``path``: an executable ``sh`` script that ``cd``s to the current directory and reruns the command.
 

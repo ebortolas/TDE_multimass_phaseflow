@@ -50,7 +50,8 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "phaseflow_multimass"
 
-from .cmdline import write_command_file
+from . import __citation__
+from .cmdline import print_citation, write_command_file
 from .imf import BrokenPowerLawIMF
 from .inifile import PhaseflowSettings, density_spec, write_phaseflow_section, write_species
 from .populations import (assign_capture_radii, complete_mass_edges, generate_families,
@@ -414,6 +415,7 @@ def main(argv=None):
         save_families(fam_file, fam, fractions, header_lines=[
             "mass families of " + ini + " (one row per .ini section, same order)",
             "fileOut = " + args.out_file + tag + "_",
+            "please cite " + __citation__,
             "written by phaseflow-multimass-ic: " + " ".join(sys.argv[1:] if argv is None
                                                                else argv),
             "IMF: %s" % imf,
@@ -458,6 +460,7 @@ def main(argv=None):
         for name, fig in figs.items():
             fig.savefig(f"ic_{name}.png", bbox_inches="tight")
         print("  > Saved plots: " + ", ".join(f"ic_{n}.png" for n in figs))
+    print_citation()
 
 
 if __name__ == "__main__":

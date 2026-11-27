@@ -33,7 +33,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "phaseflow_multimass"
 
-from .cmdline import write_command_file
+from .cmdline import print_citation, write_command_file
 from .profiles import (agama_density_function, enclosed_mass, milky_way_density,
                        plummer_cusp_density, save_mass_profile)
 from .units import gravitational_radius_pc
@@ -108,6 +108,7 @@ def main(argv=None):
                                   + "_cmdline_arguments_cli_profile.sh",
                                   "phaseflow-mass-profile", __file__, argv)
     print(f"Wrote {cmd_file}")
+    print_citation()
 
 
 if __name__ == "__main__":

@@ -19,7 +19,8 @@ There is the possibility to set the initial profile of the stellar system, the m
 This package was used for
 
 > E. Bortolas (2022), *Tidal disruption events in post-starburst galaxies: the
-> importance of a complete stellar mass function*, MNRAS,
+> importance of a complete stellar mass function*,
+> [MNRAS 511, 2885](https://scixplorer.org/abs/2022MNRAS.511.2885B/abstract),
 > [doi:10.1093/mnras/stac262](https://doi.org/10.1093/mnras/stac262),
 > [arXiv:2201.08397](https://arxiv.org/abs/2201.08397).
 
@@ -38,8 +39,32 @@ which studies IMBHs of 10^3–10^5 Msun in globular clusters: the Plummer
 cluster with a central cusp (`phaseflow-mass-profile plummer-cusp`) and
 P. Madau's remnant-mass prescription (`--madau-mf`).
 
-If you use this code, please cite the paper(s) relevant to your setup, as well
-as Phaseflow (Vasiliev 2017, ApJ 848, 10) and Agama (Vasiliev 2019, MNRAS 482, 1525).
+## Citing
+
+If you use this code in a publication, please cite
+[Bortolas (2022), MNRAS 511, 2885](https://scixplorer.org/abs/2022MNRAS.511.2885B/abstract):
+
+```bibtex
+@ARTICLE{2022MNRAS.511.2885B,
+       author = {{Bortolas}, Elisa},
+        title = "{Tidal disruption events in post-starburst galaxies: the importance of a complete stellar mass function}",
+      journal = {\mnras},
+         year = 2022,
+       volume = {511},
+       number = {2},
+        pages = {2885-2896},
+          doi = {10.1093/mnras/stac262},
+       eprint = {2201.08397},
+       adsurl = {https://ui.adsabs.harvard.edu/abs/2022MNRAS.511.2885B},
+}
+```
+
+GitHub shows the same reference under "Cite this repository" (from
+`CITATION.cff`), and the command-line tools print it at the end of each run.
+
+Since the runs are made with Phaseflow, please consider citing also Phaseflow
+([Vasiliev 2017, ApJ 848, 10](https://ui.adsabs.harvard.edu/abs/2017ApJ...848...10V))
+and Agama ([Vasiliev 2019, MNRAS 482, 1525](https://ui.adsabs.harvard.edu/abs/2019MNRAS.482.1525V)).
 
 ## Documentation
 
@@ -532,3 +557,9 @@ synthetic Phaseflow runs. The configurations tested and the regression
 checks against the original scripts refer mainly to the setup of Bortolas
 (2022); the Plummer+cusp profile and the Madau remnant masses are those of
 Tang et al. (2023).
+
+## License
+
+MIT (see [LICENSE](LICENSE)). The license does not require a citation, but
+please cite Bortolas (2022) if you use the code in a publication (see
+[Citing](#citing)).
